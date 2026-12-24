@@ -1,0 +1,82 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { Shuffle } from "lucide-react";
+import { Button } from "./Button";
+import { DifficultyTabs, PANEL_ID, tabId } from "./DifficultyTabs";
+import { GameHeader } from "./GameHeader";
+import { PuzzleError, PuzzleSkeleton } from "./LoadStates";
+import { PuzzleBoard } from "./PuzzleBoard";
+import { guessesUsed, useGame } from "./useGame";
+
+export function Game() {
+  const {
+    state,
+    round,
+    submitGuess,
+    selectDifficulty,
+    newSet,
+    showPath,
+  } = useGame();
+  const { active, load, rounds, pending, focusKey } = state;
+  const loading = load === "loading";
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const resultRef = useRef<HTMLHeadingElement>(null);
+
+  // Runs after a load or a guess, but not on a tab switch, which
+  // would pull focus out of the tab list.
+  useEffect(() => {
+    if (focusKey === 0) return;
+    if (inputRef.current) inputRef.current.focus({ preventScroll: true });
+    else resultRef.current?.focus();
+  }, [focusKey]);
+
+  return (
+    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 pt-6 pb-12 sm:px-6 sm:pt-10">
+      <GameHeader
+        score={
+          round && {
+            misses: round.misses,
+            guesses: guessesUsed(round),
+            par: round.puzzle.par,
+          }
+        }
+      />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:border-b sm:border-line">
+        <DifficultyTabs
+          active={active}
+          rounds={rounds}
+          onSelect={selectDifficulty}
+        />
+        <Button
+          variant="primary"
+          aria-disabled={loading}
+          className="sm:mb-2"
+          onClick={() => {
+            if (!loading) newSet();
+          }}
+        >
+          <Shuffle aria-hidden className="size-4" />
+          New puzzle
+        </Button>
+      </div>
+      <div role="tabpanel" id={PANEL_ID} aria-labelledby={tabId(active)}>
+        {round ? (
+          <PuzzleBoard
+            round={round}
+            busy={pending !== null}
+            inputRef={inputRef}
+            resultRef={resultRef}
+            onGuess={submitGuess}
+            onShowPath={showPath}
+          />
+        ) : loading ? (
+          <PuzzleSkeleton />
+        ) : (
+          <PuzzleError onRetry={newSet} />
+        )}
+      </div>
+    </main>
+  );
+}

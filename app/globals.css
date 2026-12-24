@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-display: var(--font-league-gothic), "Arial Narrow", sans-serif;
+}
+
+@theme {
+  --color-bg: #0c0c0d;
+  --color-surface: #161618;
+  --color-raised: #222226;
+  --color-line: #3a3a40;
+  --color-ink: #f4f0e6;
+  --color-muted: #aaa59b;
+
+  --color-marquee: #f5b83d;
+  --color-good: #8fd19e;
+  --color-bad: #ff9184;
+
+  --color-movie: #c3b1f0;
+  --color-actor: #8fc1ee;
+  --color-director: #f5a283;
+  --color-composer: #93d3b4;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--color-bg);
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+@layer base {
+  button:not(:disabled):not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-marquee);
+    outline-offset: 2px;
+  }
+}
+
+/* Optimal path reveal. Each item sets --i, its place in the sequence. */
+@keyframes path-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.path-reveal {
+  animation: path-reveal 320ms ease-out both;
+  animation-delay: calc(var(--i) * 300ms);
+}
+
+/* Board: circles fade in, then their lines draw out from the older circle. */
+@keyframes board-node {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes board-line {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+.board-node {
+  animation: board-node 300ms ease-out both;
+}
+
+.board-line {
+  stroke-dasharray: 1;
+  animation: board-line 450ms ease-out both;
+}
+
+/* Two people who worked together, on a movie nobody has named yet. */
+.board-hint {
+  stroke-dasharray: 5 6;
+  animation: board-node 450ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-node,
+  .board-line,
+  .board-hint,
+  .path-reveal {
+    animation: none;
+  }
+}
