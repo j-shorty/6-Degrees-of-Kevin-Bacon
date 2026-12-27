@@ -16,20 +16,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-COMPOSER_IDS = {"nm0002354", "nm0001877", "nm3234869"}
-PERSON_ROLES = {"actor", "director", "composer"}
 FIELDS = {
     "movie": {"id", "name", "type", "year", "popularity"},
-    "person": {"id", "name", "type", "primaryRole", "popularity"},
+    "person": {"id", "name", "type", "popularity"},
 }
 ID_PREFIX = {"movie": "tt", "person": "nm"}
-MIN_YEAR = 1990
 MAX_BYTES = 10_000_000
-FAIR_MOVIES, FAIR_PEOPLE = 500, 253  # The people include the 3 composers.
-END_MOVIES, END_PEOPLE = 120, 100
-TOP_MOVIES = 1000
+FAIR_FROM = 1990
+FAIR_MOVIES, FAIR_ACTORS, ENDS = 500, 300, 120
 MIN_END_LANGUAGES = 45
-COMPOSED = 4
 
 # Real connections that players reported as missing.
 MUST_LINK = [
@@ -43,6 +38,9 @@ MUST_LINK = [
     ("Robert De Niro", "nm0000134", "The Good Shepherd", "tt0343737"),
     ("Matt Damon", "nm0000354", "The Good Shepherd", "tt0343737"),
     ("Robert De Niro", "nm0000134", "Heat", "tt0113277"),
+    # Old and animated movies count too.
+    ("Jack Nicholson", "nm0000197", "The Shining", "tt0081505"),
+    ("Tom Hanks", "nm0000158", "Toy Story", "tt0114709"),
 ]
 
 
@@ -84,33 +82,28 @@ def check_entities(entities):
         if not is_int(e["popularity"]) or e["popularity"] <= 0:
             problems.append(f"bad popularity: {e}")
         if kind == "movie" and not (
-            is_int(e["year"]) and MIN_YEAR <= e["year"] < 2100
+            is_int(e["year"]) and 1880 < e["year"] < 2100
         ):
             problems.append(f"bad year: {e}")
-        if kind == "person" and e["primaryRole"] not in PERSON_ROLES:
-            problems.append(f"bad primaryRole: {e}")
     return problems
 
 
 def decode(ids, links):
-    """Return ({(movie, person): role bits}, problems)."""
-    if len(links) % 3 or not all(map(is_int, links)):
-        return {}, ["links are not whole triplets of integers"]
+    """Return ({(movie, actor)}, problems)."""
+    if len(links) % 2 or not all(map(is_int, links)):
+        return set(), ["links are not whole pairs of integers"]
     problems = []
-    decoded = {}
-    for i in range(0, len(links), 3):
-        movie, person, roles = links[i : i + 3]
+    decoded = set()
+    for movie, person in zip(links[::2], links[1::2]):
         if not (0 <= movie < len(ids) and 0 <= person < len(ids)):
-            problems.append(f"index out of range: {links[i : i + 3]}")
+            problems.append(f"index out of range: {movie, person}")
             continue
         pair = ids[movie], ids[person]
         if pair[0][:2] != "tt" or pair[1][:2] != "nm":
-            problems.append(f"not movie-person: {pair}")
+            problems.append(f"not movie-actor: {pair}")
         if pair in decoded:
             problems.append(f"duplicate link: {pair}")
-        if not 1 <= roles <= 7:
-            problems.append(f"bad roles: {pair} {roles}")
-        decoded[pair] = roles
+        decoded.add(pair)
     return decoded, problems
 
 
@@ -134,16 +127,6 @@ def check_network(ids, links):
     if len(reached) != len(ids):
         problems.append(f"reached {len(reached)} of {len(ids)}")
     return problems
-
-
-def check_composers(entities, links):
-    composing = {person for (_, person), roles in links.items() if roles & COMPOSED}
-    labelled = {e["id"] for e in entities if e.get("primaryRole") == "composer"}
-    return [
-        f"{what}: {sorted(found)[:5]}"
-        for what, found in (("composer links", composing), ("labels", labelled))
-        if found != COMPOSER_IDS
-    ]
 
 
 def check_popularity(entities, links):
@@ -189,28 +172,28 @@ def check_cast_included(entities, links, wikidata):
 
 def check_fair(entities, links, fair, fair_links, languages):
     ids, ends = fair["ids"], fair["ends"]
-    popularity = {e["id"]: e["popularity"] for e in entities}
-    ranked = sorted((i for i in popularity if i[:2] == "tt"), key=lambda i: -popularity[i])
-    top = set(ranked[:TOP_MOVIES])
-    known = set(ids)
-    every_credit = {
-        pair: roles for pair, roles in links.items() if known.issuperset(pair)
-    }
-    problems = []
-    if fair_links != every_credit:
-        problems.append("fair links are not exactly the credits between fair names")
-    if len(known) != len(ids) or not COMPOSER_IDS <= known <= set(popularity):
-        problems.append("fair ids are repeated, unknown or missing a composer")
-    if len(set(ends)) != len(ends) or not set(ends) <= known - COMPOSER_IDS:
-        problems.append("ends are repeated, composers or outside the fair set")
-    for label, group, sizes in (
-        ("fair", ids, (FAIR_MOVIES, FAIR_PEOPLE)),
-        ("ends", ends, (END_MOVIES, END_PEOPLE)),
-    ):
-        movies = sum(i[:2] == "tt" for i in group)
-        if (movies, len(group) - movies) != sizes:
-            problems.append(f"{label}: {movies} movies, {len(group) - movies} people")
-    problems += [f"not a top movie: {i}" for i in ids if i[:2] == "tt" and i not in top]
+    known = {e["id"]: e for e in entities}
+    movies = [i for i in ids if i[:2] == "tt"]
+    credited = {p for p in links if p[0] in ids and p[1] in ids}
+    problems = [] if fair_links == credited else ["not exactly the credits between fair names"]
+    problems += [
+        f"not a fair credit: {movie} {actor}"
+        for movie, cast in fair["mains"].items()
+        for actor in cast
+        if (movie, actor) not in fair_links or cast.count(actor) > 1
+    ]
+    problems += [f"unknown or repeated: {i}" for i in ids if i not in known or ids.count(i) > 1]
+    if (len(movies), len(ids) - len(movies)) != (FAIR_MOVIES, FAIR_ACTORS):
+        problems.append(f"{len(movies)} movies, {len(ids) - len(movies)} actors")
+    if len(ends) != ENDS or len(set(ends)) != ENDS or not set(ends) <= set(movies):
+        problems.append("ends are repeated, too few, or not fair movies")
+    if set(fair["mains"]) != set(movies):
+        problems.append("main parts are not listed for exactly the fair movies")
+    problems += [
+        f"fair movie from {known[i]['year']}: {known[i]['name']}"
+        for i in movies
+        if known[i]["year"] < FAIR_FROM
+    ]
     problems += [
         f"end in only {languages.get(i, 0)} languages: {i}"
         for i in ends
@@ -229,8 +212,24 @@ def check_raw_titles(entities, raw):
     return problems
 
 
-def check_animation(ends, raw):
-    return [f"{i}: {raw[i][1]}" for i in ends if i in raw and "Animation" in raw[i][4]]
+def check_genres(entities, fair, raw):
+    """Fair movies are live action with the right genres. Nothing is a documentary."""
+    movies = [e["id"] for e in entities if e["type"] == "movie"]
+    problems = [f"documentary: {raw[i][1]}" for i in movies if "Documentary" in raw[i][4]]
+    fair_movies = {i for i in fair["ids"] if i[:2] == "tt"}
+    problems += [f"animated: {raw[i][1]}" for i in fair_movies if "Animation" in raw[i][4]]
+    if fair["genres"] != {i: raw[i][4] for i in fair_movies}:
+        problems.append("fair genres differ from the raw data")
+    return problems
+
+
+def check_variety(entities, raw):
+    """The complete set is broader than the fair one."""
+    movies = [e for e in entities if e["type"] == "movie"]
+    old = sum(e["year"] < FAIR_FROM for e in movies)
+    animated = sum("Animation" in raw[e["id"]][4] for e in movies)
+    print(f"      {len(movies)} movies: {old} before {FAIR_FROM}, {animated} animated")
+    return [] if old > 1000 and animated > 300 else ["too few old or animated movies"]
 
 
 def report(label, problems):
@@ -244,7 +243,7 @@ def report(label, problems):
 
 def check_files(graph, fair, wikidata, sizes):
     entities = graph["entities"]
-    if not report("entities are well formed, movies from 1990 on", check_entities(entities)):
+    if not report("entities are well formed", check_entities(entities)):
         return False
     ids = [e["id"] for e in entities]
     links, problems = decode(ids, graph["links"])
@@ -252,20 +251,19 @@ def check_files(graph, fair, wikidata, sizes):
     # The later checks rely on the links making sense.
     if not all(
         [
-            report("complete links join a movie to a person, once", problems),
-            report("fair links join a movie to a person, once", fair_problems),
+            report("complete links join a movie to an actor, once", problems),
+            report("fair links join a movie to an actor, once", fair_problems),
         ]
     ):
         return False
     return all(
         [
             report("complete set: no dead ends, one network", check_network(ids, links)),
-            report("exactly the 3 allowed composers", check_composers(entities, links)),
             report("popularity adds up", check_popularity(entities, links)),
             report("reported connections exist", check_reported(entities, links)),
             report("every movie is a US production or co-production", check_wikidata(entities, wikidata)),
             report("every known cast credit is linked", check_cast_included(entities, links, wikidata)),
-            report("fair set: right sizes, top movies, every credit, widely known ends", check_fair(entities, links, fair, fair_links, wikidata["languages"])),
+            report("fair set: right sizes, from 1990 on, real credits, widely known ends", check_fair(entities, links, fair, fair_links, wikidata["languages"])),
             report("files are under 10 MB", [f"{s} bytes" for s in sizes if s >= MAX_BYTES]),
         ]
     )
@@ -303,7 +301,14 @@ def main():
                         "same title and year",
                         check_raw_titles(graph["entities"], raw),
                     ),
-                    report("no start or target is animated", check_animation(fair["ends"], raw)),
+                    report(
+                        "no documentaries, and no fair movie is animated",
+                        check_genres(graph["entities"], fair, raw),
+                    ),
+                    report(
+                        "old and animated movies can be used",
+                        check_variety(graph["entities"], raw),
+                    ),
                 ]
             )
 

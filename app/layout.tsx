@@ -16,7 +16,7 @@ const leagueGothic = League_Gothic({
 export const metadata: Metadata = {
   title: "6 Degrees of Kevin Bacon",
   description:
-    "Connect two film names through shared credits. Three puzzles, twelve guesses each.",
+    "Connect two movies through the actors in them. Three puzzles, nine guesses each.",
 };
 
 export const viewport: Viewport = {

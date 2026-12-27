@@ -1,7 +1,8 @@
 import type { RefObject } from "react";
-import { MAX_GUESSES, MAX_MISSES, type Entity } from "@/lib/types";
+import { MAX_GUESSES, type Entity } from "@/lib/types";
 import { ConnectionBoard } from "./ConnectionBoard";
 import { GuessNotice } from "./GuessNotice";
+import { HintPanel } from "./HintPanel";
 import { ResultPanel } from "./ResultPanel";
 import { SearchCombobox } from "./SearchCombobox";
 import type { Round } from "./useGame";
@@ -12,6 +13,7 @@ interface PuzzleBoardProps {
   inputRef: RefObject<HTMLInputElement | null>;
   resultRef: RefObject<HTMLHeadingElement | null>;
   onGuess: (entity: Entity) => void;
+  onHint: () => void;
   onShowPath: () => void;
 }
 
@@ -21,6 +23,7 @@ export function PuzzleBoard({
   inputRef,
   resultRef,
   onGuess,
+  onHint,
   onShowPath,
 }: PuzzleBoardProps) {
   const { puzzle, nodes, links, status, notice } = round;
@@ -34,11 +37,9 @@ export function PuzzleBoard({
           <span className="text-muted">to</span> {puzzle.target.name}
         </h2>
         <p className="max-w-prose text-sm text-muted">
-          People connect through movies. Add any movie or person, in any order,
-          until solid lines join the two ends. A dashed line means two people
-          have worked together, so name the movie. You get {MAX_GUESSES}{" "}
-          guesses. One that connects to nothing is a miss, and {MAX_MISSES}{" "}
-          misses end the game early.
+          Name actors, in any order, until a line runs from one movie to the
+          other. Actors link to each other when they have made a movie together.
+          Every actor you enter uses one of your {MAX_GUESSES} guesses.
         </p>
       </div>
 
@@ -56,6 +57,7 @@ export function PuzzleBoard({
           reserveSpace={playing}
           onRetry={onGuess}
         />
+        {playing && <HintPanel round={round} onHint={onHint} />}
         {!playing && (
           <ResultPanel
             key={puzzle.id}

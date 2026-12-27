@@ -5,71 +5,47 @@
 
 export type EntityType = "movie" | "person";
 
-export type Role = "ACTED IN" | "DIRECTED" | "COMPOSED FOR";
-
-export type PersonRole = "actor" | "director" | "composer";
-
 export interface Entity {
   /** IMDb tconst (movies) or nconst (people). */
   id: string;
   name: string;
+  /** Every person is an actor. */
   type: EntityType;
   /** Release year. Movies only. */
   year?: number;
-  /** The person's most frequent role in the graph. People only. */
-  primaryRole?: PersonRole;
   /** Movies: numVotes. People: summed numVotes of their movies in the graph. */
   popularity: number;
 }
 
-/** One adjacency entry. Every edge is stored in both directions. */
-export interface Edge {
-  to: string;
-  /** Never empty. Ordered ACTED IN, DIRECTED, COMPOSED FOR. */
-  roles: Role[];
-}
+/** Flat pairs of indexes: movie, actor, movie, actor, ... */
+export type Links = number[];
 
-/** data/graph.json: every known connection. Used for search and checking guesses. */
+/**
+ * data/graph.json, the complete set: US movies of any year, animated ones
+ * included, and everyone who acted in them. Used for search and checking guesses.
+ */
 export interface GraphFile {
   entities: Entity[];
-  /**
-   * Flat triplets: movie index, person index, role bits (1 acted, 2 directed,
-   * 4 composed). Indexes point into `entities`.
-   */
-  links: number[];
+  /** Indexes point into `entities`. */
+  links: Links;
 }
 
-/** data/fair.json: well-known names only. Used for puzzles and showing the best route. */
+/**
+ * data/fair.json, the fair set: well-known live-action movies from 1990 on, and
+ * well-known actors in them. The only source of starts, targets, optimal paths
+ * and hints.
+ */
 export interface FairFile {
   /** Best known first within each type. */
   ids: string[];
-  /** As in GraphFile, with indexes into `ids`. */
-  links: number[];
-  /** Ids that may start or end a puzzle. */
+  /** Indexes point into `ids`. */
+  links: Links;
+  /** Movies that may start or end a puzzle. */
   ends: string[];
-}
-
-export type Adjacency = Record<string, Edge[]>;
-
-/** The complete set, decoded. */
-export interface GraphData {
-  entities: Entity[];
-  adjacency: Adjacency;
-}
-
-/** The fair set, decoded. */
-export interface FairData {
-  /** Best known first within each type. */
-  ids: string[];
-  adjacency: Adjacency;
-  ends: string[];
-}
-
-/** One node in a path or chain, with the credit linking it to the previous node. */
-export interface PathStep {
-  entity: Entity;
-  /** null for the first node only. */
-  rolesFromPrevious: Role[] | null;
+  /** For every movie in the set, the actors who have a main part and not a cameo. */
+  mains: Record<string, string[]>;
+  /** IMDb genres of every movie in the set. */
+  genres: Record<string, string[]>;
 }
 
 export type Difficulty = "easy" | "medium" | "hard";
@@ -79,8 +55,6 @@ export interface Puzzle {
   difficulty: Difficulty;
   start: Entity;
   target: Entity;
-  /** The fewest guesses that can solve it, using every known credit. */
-  par: number;
 }
 
 export type PuzzleSet = Record<Difficulty, Puzzle>;
@@ -90,28 +64,25 @@ export interface SearchResult extends Entity {
   knownFor?: string;
 }
 
-/** GET /api/search?q=&type= */
+/** GET /api/search?q= Actors only. */
 export interface SearchResponse {
   results: SearchResult[];
 }
 
-/** A line between two entities on the board. */
+/** A line on the board, from an actor to the start, the target or another actor. */
 export interface BoardLink {
   from: string;
   to: string;
-  /**
-   * Empty when they are two people who worked together. That is only a hint:
-   * the movie still has to be named to connect them.
-   */
-  roles: Role[];
+  /** Between two actors, the best-known movie they share. Null when `to` is a movie. */
+  movie: Entity | null;
 }
 
 /** POST /api/guess */
 export interface GuessRequest {
   startId: string;
   targetId: string;
-  /** Everything on the board, including start and target, but not the guess. */
-  boardIds: string[];
+  /** Actors guessed so far, in order. */
+  actorIds: string[];
   guessedId: string;
 }
 
@@ -119,18 +90,20 @@ export interface GuessResponse {
   entity: Entity;
   /** Lines from the guess to everything on the board it is connected to. May be empty. */
   links: BoardLink[];
-  /** True when credits now join start to target. */
-  solved: boolean;
-  /** True when the guess has no links at all. */
-  miss: boolean;
 }
 
 /** GET /api/path?from=&to= */
 export interface PathResponse {
-  /** The best-known shortest route. */
-  path: PathStep[];
-  /** How many equally short routes use only well-known names. */
+  /** Start, actor, the movie they share, actor, target. */
+  path: Entity[];
+  /** How many pairs of well-known actors solve it this quickly. */
   routes: number;
+}
+
+/** GET /api/hint?from=&to= Describes the movie in the middle of the optimal path. */
+export interface HintResponse {
+  year: number;
+  genres: string[];
 }
 
 /** Body of every non-2xx API response. */
@@ -138,24 +111,26 @@ export interface ApiError {
   error: string;
 }
 
-/** The game ends on this many guesses that connect to nothing. */
-export const MAX_MISSES = 5;
-/** The game also ends on this many guesses, whether or not they connect. */
+/** Every guess uses one up, connected or not. */
 export const MAX_GUESSES = 9;
+/**
+ * The fewest actors that solve any puzzle. One would be too easy, and almost no
+ * two famous movies are three apart.
+ */
+export const PAR = 2;
+
 export const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
 
 export interface Level {
-  par: number;
-  start: EntityType;
-  target: EntityType;
+  /** For solving it at par. */
+  points: number;
+  /** Fewest and most pairs of well-known actors that solve it at par. */
+  routes: readonly [number, number];
 }
 
-/** People and movies alternate, so par fixes whether the two ends are alike. */
+/** The fewer well-known answers, the harder the puzzle. */
 export const LEVELS: Record<Difficulty, Level> = {
-  easy: { par: 2, start: "person", target: "movie" },
-  medium: { par: 3, start: "person", target: "person" },
-  hard: { par: 4, start: "person", target: "movie" },
+  easy: { points: 100, routes: [5, Infinity] },
+  medium: { points: 200, routes: [3, 4] },
+  hard: { points: 300, routes: [2, 2] },
 };
-
-/** Every puzzle has at least this many shortest routes through well-known names. */
-export const MIN_ROUTES = 3;

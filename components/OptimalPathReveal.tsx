@@ -5,7 +5,6 @@ import { LoaderCircle, RotateCcw, Route } from "lucide-react";
 import type { PathResponse } from "@/lib/types";
 import { fetchPath } from "./api";
 import { Button } from "./Button";
-import { EdgePill } from "./EdgePill";
 import { EntityBadge } from "./EntityBadge";
 import { EntityCircle } from "./EntityCircle";
 
@@ -96,7 +95,7 @@ export function OptimalPathReveal({
         </p>
         {route && route.routes > 1 && (
           <p className="text-sm text-muted">
-            One of {route.routes} well-known routes this short.
+            One of {route.routes} well-known pairs of actors that work.
           </p>
         )}
       </div>
@@ -107,15 +106,14 @@ export function OptimalPathReveal({
           aria-label="Optimal path"
           className="flex flex-col"
         >
-          {path.map(({ entity, rolesFromPrevious }, index) => (
+          {path.map((entity, index) => (
             <li key={entity.id} className="flex flex-col">
-              {rolesFromPrevious && (
+              {index > 0 && (
                 <span
-                  className="path-reveal ml-7 flex min-h-12 items-center border-l-2 border-marquee py-2 pl-7"
+                  aria-hidden
+                  className="path-reveal ml-7 min-h-8 border-l-2 border-marquee"
                   style={order(index * 2 - 1)}
-                >
-                  <EdgePill roles={rolesFromPrevious} />
-                </span>
+                />
               )}
               <span
                 className="path-reveal flex items-center gap-4"

@@ -1,8 +1,8 @@
 import type { RefObject } from "react";
 import { plural } from "./copy";
 import { OptimalPathReveal } from "./OptimalPathReveal";
-import { MAX_MISSES } from "@/lib/types";
-import { guessesUsed, type Round } from "./useGame";
+import { PAR } from "@/lib/types";
+import { guessesUsed, roundPoints, type Round } from "./useGame";
 
 interface ResultPanelProps {
   round: Round;
@@ -18,7 +18,7 @@ export function ResultPanel({
   const { puzzle, status, pathShown } = round;
   const won = status === "won";
   const used = guessesUsed(round);
-  const { par } = puzzle;
+  const hinted = round.hint !== null;
 
   return (
     <section
@@ -33,17 +33,13 @@ export function ResultPanel({
           className={`font-display text-4xl leading-none text-balance outline-none sm:text-5xl ${won ? "text-good" : "text-ink"}`}
         >
           {won
-            ? `Connected in ${plural(used, "guess", "guesses")}, par ${par}`
-            : round.misses >= MAX_MISSES
-              ? `That's ${MAX_MISSES} misses`
-              : "You're out of guesses"}
+            ? `Connected for ${plural(roundPoints(round), "point")}`
+            : "You're out of guesses"}
         </h3>
         <p className="text-muted wrap-anywhere">
           {won
-            ? used === par
-              ? "Right on par. It can't be done in fewer."
-              : `${used - par} over par. You found your own way there.`
-            : `${puzzle.start.name} and ${puzzle.target.name} are still apart. Par was ${plural(par, "guess", "guesses")}.`}
+            ? `${used === PAR ? `${PAR} guesses, right on par. It can't be done in fewer.` : `${used} guesses, ${used - PAR} over par.`}${hinted ? " You used the hint." : ""}`
+            : `${puzzle.start.name} and ${puzzle.target.name} are still apart. Par was ${PAR} guesses.`}
         </p>
       </div>
       <OptimalPathReveal

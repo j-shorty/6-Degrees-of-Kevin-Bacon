@@ -1,8 +1,10 @@
 """Build the game's two datasets from the raw IMDb files and Wikidata.
 
-data/graph.json  Every connection we can find, used to search and check guesses.
-data/fair.json   The best-known movies and people, and every credit between them.
-                 Used to make puzzles and show the best route.
+data/graph.json  The complete set: US movies of any year, animated ones included,
+                 and everyone who acted in them. Used to search and check guesses.
+data/fair.json   The fair set: well-known live-action movies from 1990 on and
+                 well-known actors in them. The only source of starts, targets,
+                 optimal paths and hints.
 
 See GraphFile and FairFile in lib/types.ts for the formats.
 
@@ -25,22 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The only people who may be linked to a movie as its composer.
-COMPOSERS = {
-    "nm0002354": "John Williams",
-    "nm0001877": "Hans Zimmer",
-    "nm3234869": "Ludwig Göransson",
-}
-
-ACTED, DIRECTED, COMPOSED = "ACTED IN", "DIRECTED", "COMPOSED FOR"
-ROLE_ORDER = (ACTED, DIRECTED, COMPOSED)
-PRIMARY_ROLE = {ACTED: "actor", DIRECTED: "director", COMPOSED: "composer"}
-CATEGORY_ROLE = {
-    "actor": ACTED,
-    "actress": ACTED,
-    "director": DIRECTED,
-    "composer": COMPOSED,
-}
+ACTING = {"actor", "actress"}
+DOCUMENTARY, ANIMATION = "Documentary", "Animation"
 
 INPUTS = {
     "ratings": "title.ratings.tsv.gz",
@@ -50,15 +38,15 @@ INPUTS = {
 }
 UNITED_STATES = "Q30"  # Wikidata ID, as used in wikidata.json.
 
-# The fair set, by fame. Starts and targets come from the very top of it.
+# The fair set, by fame. Starts and targets are the very top of its movies.
+FAIR_FROM = 1990
 FAMOUS_MOVIES = 1000  # Most-voted movies that fame is judged on.
-KNOWN_MOVIES, KNOWN_PEOPLE = 500, 250
-END_MOVIES, END_PEOPLE = 120, 100
+KNOWN_MOVIES, KNOWN_ACTORS = 500, 300
+END_MOVIES = 120
 BILLING_WEIGHTS = (1, 0.7, 0.4)  # Only the first three billed carry a movie.
-DIRECTOR_WEIGHT = 0.7
 BASE_VOTES = 300_000  # Lets people known mainly for small or older parts in.
 
-CACHE_VERSION = 2  # Bump when the cached rows change shape or filtering.
+CACHE_VERSION = 3  # Bump when the cached rows change shape or filtering.
 
 
 # --- Raw file scans ---------------------------------------------------------
@@ -94,30 +82,25 @@ def read_candidates(path, count):
 
 
 def scan_basics(path, wanted):
-    """Return ([tconst, title, year], animated IDs) for non-adult movies with a year."""
+    """Return [tconst, title, year, genres] for non-adult movies with a year."""
     header = (
         "tconst titleType primaryTitle originalTitle isAdult "
         "startYear endYear runtimeMinutes genres"
     )
-    movies = [
-        row
+    return [
+        [row[0], row[2], int(row[5]), row[8].split(",")]
         for row in scan_rows(path, header, wanted)
         if row[1] == "movie" and row[4] == "0" and row[5] != r"\N"
     ]
-    return (
-        [[row[0], row[2], int(row[5])] for row in movies],
-        [row[0] for row in movies if "Animation" in row[8].split(",")],
-    )
 
 
 def scan_principals(path, wanted):
-    """Return [tconst, ordering, nconst, category] for the relevant categories."""
+    """Return [tconst, ordering, nconst] for the acting credits."""
     header = "tconst ordering nconst category job characters"
     return [
-        [row[0], int(row[1]), row[2], row[3]]
+        [row[0], int(row[1]), row[2]]
         for row in scan_rows(path, header, wanted)
-        if row[3] in CATEGORY_ROLE
-        and (row[3] != "composer" or row[2] in COMPOSERS)
+        if row[3] in ACTING
     ]
 
 
@@ -133,7 +116,6 @@ def load_candidates(raw_dir, candidate_count, refresh):
     fingerprint = {
         "version": CACHE_VERSION,
         "candidates": candidate_count,
-        "composers": sorted(COMPOSERS),
         "inputs": {
             key: [path.stat().st_size, path.stat().st_mtime_ns]
             for key, path in paths.items()
@@ -163,20 +145,19 @@ def load_candidates(raw_dir, candidate_count, refresh):
         principals_job = pool.apply_async(
             scan_principals, (paths["principals"], wanted)
         )
-        movies, animated = basics_job.get()
+        movies = basics_job.get()
         log("basics")
         credits = principals_job.get()
         log("principals")
     movie_ids = {row[0] for row in movies}
     credits = [row for row in credits if row[0] in movie_ids]
-    people = {row[2].encode() for row in credits} | {c.encode() for c in COMPOSERS}
+    people = {row[2].encode() for row in credits}
     names = scan_names(paths["names"], people)
     log("names")
 
     rows = {
         "votes": votes,
         "movies": movies,
-        "animated": animated,
         "credits": credits,
         "names": names,
     }
@@ -191,17 +172,16 @@ def load_candidates(raw_dir, candidate_count, refresh):
     return rows
 
 
-def load_wikidata(raw_dir, movies, min_year):
+def load_wikidata(raw_dir, movies):
     """Return (IDs of movies made in the US or co-produced there, casts, languages)."""
     path = raw_dir / "wikidata.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     countries = data.get("countries", {})
     if "languages" not in data or any(
-        year >= min_year and tconst not in countries for tconst, _, year in movies
+        movie[0] not in countries for movie in movies
     ):
         raise SystemExit(
-            f"Wikidata is missing: run scripts/fetch_wikidata.py "
-            f"--min-year {min_year}, then this again"
+            "Wikidata is missing: run scripts/fetch_wikidata.py, then this again"
         )
     us_movies = {t for t, ids in countries.items() if UNITED_STATES in ids}
     return us_movies, data["cast"], data["languages"]
@@ -266,100 +246,77 @@ def prune_dead_ends(neighbours):
                 queue.append(other)
 
 
-def link_up(roles):
+def link_up(casts):
     """Return {id: linked ids} for the main network, without dead ends."""
     neighbours = defaultdict(set)
-    for nconst, tconst in roles:
-        neighbours[nconst].add(tconst)
-        neighbours[tconst].add(nconst)
+    for tconst, cast in casts.items():
+        for nconst in cast:
+            neighbours[nconst].add(tconst)
+            neighbours[tconst].add(nconst)
     prune_dead_ends(neighbours)
     kept = connected_components(neighbours)[0]
-    missing = [name for nconst, name in COMPOSERS.items() if nconst not in kept]
-    if missing:
-        raise SystemExit(f"Composers outside the main network: {missing}")
     return {node: neighbours[node] for node in kept}
 
 
-def encode_links(ids, neighbours, roles):
-    """Return flat [movie index, person index, role bits, ...] triplets."""
+def encode_links(ids, neighbours):
+    """Return flat [movie index, actor index, ...] pairs."""
     index = {entity_id: i for i, entity_id in enumerate(ids)}
     links = []
     for tconst in ids:
         if tconst.startswith("tt"):
             for nconst in sorted(neighbours[tconst], key=id_key):
-                bits = sum(
-                    1 << i
-                    for i, role in enumerate(ROLE_ORDER)
-                    if role in roles[nconst, tconst]
-                )
-                links += [index[tconst], index[nconst], bits]
+                links += [index[tconst], index[nconst]]
     return links
 
 
 def build_complete(movies, votes, credits, cast, names):
-    """Return (GraphFile dict, {id: linked ids})."""
-    roles = defaultdict(set)  # (nconst, tconst) -> roles
-    for tconst, _, nconst, category in credits:
+    """Return the GraphFile dict."""
+    casts = {t: {n for n in cast.get(t, ()) if n in names} for t in movies}
+    for tconst, _, nconst in credits:
         if tconst in movies:
-            roles[nconst, tconst].add(CATEGORY_ROLE[category])
-    for tconst in movies:
-        for nconst in cast.get(tconst, ()):
-            if nconst in names:
-                roles[nconst, tconst].add(ACTED)
-    neighbours = link_up(roles)
+            casts[tconst].add(nconst)
+    neighbours = link_up(casts)
 
     entities = []
     for entity_id, linked in neighbours.items():
         if entity_id in movies:
-            title, year = movies[entity_id]
             entities.append(
                 {
                     "id": entity_id,
-                    "name": title,
+                    "name": movies[entity_id][0],
                     "type": "movie",
-                    "year": year,
+                    "year": movies[entity_id][1],
                     "popularity": votes[entity_id],
                 }
             )
-            continue
-        counts = Counter(role for t in linked for role in roles[entity_id, t])
-        # max() keeps the first of equals, so ties follow ROLE_ORDER.
-        top_role = max(ROLE_ORDER, key=lambda role: counts[role])
-        entities.append(
-            {
-                "id": entity_id,
-                "name": names[entity_id],
-                "type": "person",
-                "primaryRole": (
-                    "composer" if entity_id in COMPOSERS else PRIMARY_ROLE[top_role]
-                ),
-                "popularity": sum(votes[t] for t in linked),
-            }
-        )
+        else:
+            entities.append(
+                {
+                    "id": entity_id,
+                    "name": names[entity_id],
+                    "type": "person",
+                    "popularity": sum(votes[t] for t in linked),
+                }
+            )
     entities.sort(key=lambda e: (e["type"], -e["popularity"], id_key(e["id"])))
-    links = encode_links([e["id"] for e in entities], neighbours, roles)
-    return {"entities": entities, "links": links}, neighbours
+    ids = [e["id"] for e in entities]
+    return {"entities": entities, "links": encode_links(ids, neighbours)}
 
 
 def rank_by_fame(ranked, votes, credits, languages):
-    """Return (movies, people), best known first.
+    """Return (movies, actors), best known first.
 
     Fame is how many Wikipedia languages cover a name, scaled by how many people
-    have seen their work. A person only gets credit for movies they lead or
-    direct, so a busy supporting actor doesn't outrank a star.
+    have seen their work. An actor only gets credit for movies they lead, so a
+    busy supporting actor doesn't outrank a star.
     """
     top = set(ranked[:FAMOUS_MOVIES])
-    billed = defaultdict(list)  # tconst -> distinct performers in billing order
-    audience = Counter()
-    # IMDb lists a performer once per character, so count people, not rows.
-    for tconst, _, nconst, category in sorted(credits, key=lambda c: (c[0], c[1])):
-        role = CATEGORY_ROLE[category]
-        if tconst not in top or nconst in COMPOSERS:
-            continue
-        if role == ACTED and nconst not in billed[tconst]:
+    billed = defaultdict(list)  # tconst -> distinct actors in billing order
+    # IMDb lists an actor once per character, so count people, not rows.
+    for tconst, _, nconst in sorted(credits):
+        if tconst in top and nconst not in billed[tconst]:
             billed[tconst].append(nconst)
-        elif role == DIRECTED:
-            audience[nconst] += votes[tconst] * DIRECTOR_WEIGHT
+    audience = Counter()
     for tconst, cast in billed.items():
         for nconst, weight in zip(cast, BILLING_WEIGHTS):
             audience[nconst] += votes[tconst] * weight
@@ -376,29 +333,41 @@ def rank_by_fame(ranked, votes, credits, languages):
     )
 
 
-def build_fair(ranked, votes, credits, languages, animated, graph):
-    """Return the FairFile dict: known names, best first, and all their credits.
+def build_fair(movies, votes, credits, languages, graph):
+    """Return the FairFile dict.
 
-    Animated movies can be guessed and can be on a route, but are never a
-    start or target.
+    `mains` has only the main parts, as IMDb lists them, so that no optimal path
+    needs a cameo.
     """
-    index = {e["id"]: i for i, e in enumerate(graph["entities"])}
-    movies, people = (
-        [i for i in names if i in index]
-        for names in rank_by_fame(ranked, votes, credits, languages)
+    present = {e["id"] for e in graph["entities"]}
+    eligible = sorted(
+        (
+            t
+            for t, (_, year, genres) in movies.items()
+            if t in present and year >= FAIR_FROM and ANIMATION not in genres
+        ),
+        key=lambda t: (-votes[t], id_key(t)),
     )
-    ids = movies[:KNOWN_MOVIES] + people[:KNOWN_PEOPLE] + sorted(COMPOSERS)
-    place = {index[entity_id]: i for i, entity_id in enumerate(ids)}
+    best_movies, best_actors = rank_by_fame(eligible, votes, credits, languages)
+    known_movies = best_movies[:KNOWN_MOVIES]
+    known_actors = [n for n in best_actors if n in present][:KNOWN_ACTORS]
+    mains = {t: [] for t in known_movies}
+    for tconst, _, nconst in sorted(credits):
+        if tconst in mains and nconst in known_actors and nconst not in mains[tconst]:
+            mains[tconst].append(nconst)
+    ids = known_movies + known_actors
+    index = {entity_id: i for i, entity_id in enumerate(ids)}
     links = []
-    flat = graph["links"]
-    for movie, person, bits in zip(flat[::3], flat[1::3], flat[2::3]):
-        if movie in place and person in place:
-            links += [place[movie], place[person], bits]
+    flat = [graph["entities"][i]["id"] for i in graph["links"]]
+    for tconst, nconst in zip(flat[::2], flat[1::2]):
+        if tconst in index and nconst in index:
+            links += [index[tconst], index[nconst]]
     return {
         "ids": ids,
         "links": links,
-        "ends": [m for m in movies if m not in animated][:END_MOVIES]
-        + people[:END_PEOPLE],
+        "ends": known_movies[:END_MOVIES],
+        "mains": mains,
+        "genres": {t: movies[t][2] for t in known_movies},
     }
 
 
@@ -409,34 +378,28 @@ def write_json(path, data):
     print(f"Wrote {path} ({path.stat().st_size / 1e6:.2f} MB)")
 
 
-def print_summary(graph, fair, ranked, titles):
+def print_summary(graph, fair):
     entities = graph["entities"]
     movies = [e for e in entities if e["type"] == "movie"]
-    people = [e for e in entities if e["type"] == "person"]
     print(
-        f"\nComplete: {len(movies)} movies, {len(people)} people, "
-        f"{len(graph['links']) // 3} links"
+        f"\nComplete: {len(movies)} movies "
+        f"({sum(m['year'] < FAIR_FROM for m in movies)} before {FAIR_FROM}), "
+        f"{len(entities) - len(movies)} actors, {len(graph['links']) // 2} credits"
     )
-    print("  Primary roles:", dict(Counter(p["primaryRole"] for p in people)))
-    kept = {m["id"] for m in movies}
-    dropped = [titles[t][0] for t in ranked if t not in kept]
-    print(f"  {len(dropped)} movies are dead ends, such as: {', '.join(dropped[:10])}")
-    fair_movies = sum(i.startswith("tt") for i in fair["ids"])
     print(
-        f"Fair: {fair_movies} movies, {len(fair['ids']) - fair_movies} people, "
-        f"{len(fair['links']) // 3} links, {len(fair['ends'])} possible ends"
+        f"Fair: {len(fair['genres'])} movies, "
+        f"{len(fair['ids']) - len(fair['genres'])} actors, "
+        f"{len(fair['links']) // 2} credits, {len(fair['ends'])} possible ends"
     )
     names = {e["id"]: e["name"] for e in entities}
     print("Starts and targets:", ", ".join(names[i] for i in fair["ends"]))
+    print("Known actors:", ", ".join(names[i] for i in fair["ids"] if i[:2] == "nm"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--raw-dir", type=Path, default=ROOT / "raw_data")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "data")
-    parser.add_argument(
-        "--min-year", type=int, default=1990, help="earliest release year"
-    )
     parser.add_argument(
         "--candidates", type=int, default=40000, help="most-voted titles to scan for"
     )
@@ -446,27 +409,20 @@ def main():
 
     started = time.perf_counter()
     rows = load_candidates(args.raw_dir, args.candidates, args.refresh)
-    us_movies, cast, languages = load_wikidata(args.raw_dir, rows["movies"], args.min_year)
+    us_movies, cast, languages = load_wikidata(args.raw_dir, rows["movies"])
     votes, credits, names = rows["votes"], rows["credits"], rows["names"]
-    for nconst, expected in COMPOSERS.items():
-        if names.get(nconst) != expected:
-            raise SystemExit(
-                f"{nconst} should be {expected}, found {names.get(nconst)}"
-            )
+    # People appear in documentaries as themselves, which isn't acting.
     movies = {
-        tconst: (title, year)
-        for tconst, title, year in rows["movies"]
-        if year >= args.min_year and tconst in us_movies
+        tconst: (title, year, genres)
+        for tconst, title, year, genres in rows["movies"]
+        if tconst in us_movies and DOCUMENTARY not in genres
     }
-    ranked = sorted(movies, key=lambda t: (-votes[t], id_key(t)))
     extra = {n for t in movies for n in cast.get(t, ()) if n not in names}
     names |= load_extra_names(args.raw_dir, extra)
 
-    graph, neighbours = build_complete(movies, votes, credits, cast, names)
-    fair = build_fair(
-        ranked, votes, credits, languages, set(rows["animated"]), graph
-    )
-    print_summary(graph, fair, ranked, movies)
+    graph = build_complete(movies, votes, credits, cast, names)
+    fair = build_fair(movies, votes, credits, languages, graph)
+    print_summary(graph, fair)
     write_json(args.out_dir / "graph.json", graph)
     write_json(args.out_dir / "fair.json", fair)
     print(f"Finished in {time.perf_counter() - started:.1f}s")

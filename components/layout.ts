@@ -1,4 +1,4 @@
-import { isHint, visibleLinks } from "@/lib/board";
+import { mainLinks } from "@/lib/board";
 import type { BoardLink } from "@/lib/types";
 
 export interface Point {
@@ -38,10 +38,10 @@ function crosses(a: Point, b: Point, c: Point, d: Point): boolean {
   );
 }
 
-/** Half the size of a one-line role label. */
-const PILL = { x: 48, y: 10 };
+/** Half the size of a movie label, which is at most two lines. */
+const PILL = { x: 56, y: 15 };
 
-/** Slides a role label along its line to the spot that covers the least text. */
+/** Slides a movie label along its line to the spot that covers the least text. */
 export function placeLabel(
   a: Point,
   b: Point,
@@ -53,7 +53,7 @@ export function placeLabel(
   const half = labelWidth(width) / 2;
   let best = a;
   let bestCost = Infinity;
-  for (const t of [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75]) {
+  for (const t of [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8]) {
     const spot = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
     let cost = Math.abs(t - 0.5);
     for (const box of boxes) {
@@ -65,7 +65,7 @@ export function placeLabel(
       cost += (Math.min(dx, dy) + Math.min(nameX, nameY)) / 4;
     }
     for (const other of taken) {
-      if (Math.abs(spot.x - other.x) < PILL.x * 2 && Math.abs(spot.y - other.y) < PILL.y * 2) cost += 5;
+      if (Math.abs(spot.x - other.x) < PILL.x * 2 && Math.abs(spot.y - other.y) < PILL.y * 2) cost += 25;
     }
     if (cost < bestCost) {
       bestCost = cost;
@@ -75,8 +75,8 @@ export function placeLabel(
   return best;
 }
 
-/** How much lines matter when they are only dashed: a crowd of co-stars has hundreds. */
-const HINT_WEIGHT = 0.15;
+/** How much the faint lines matter: a crowd of co-stars has dozens. */
+const FAINT_WEIGHT = 0.15;
 
 /** Cost of a line passing a circle it doesn't belong to. Touching it is all but ruled out. */
 const passing = (distance: number, clearance: number) =>
@@ -116,17 +116,16 @@ export function layoutBoard(
 
   for (const [index, id] of guesses.entries()) {
     const height = boardHeight(width, index + 1);
-    const drawn = visibleLinks(
-      links.filter(({ from, to }) =>
-        [from, to].every((end) => end === id || placed.has(end)),
-      ),
+    const drawn = links.filter(({ from, to }) =>
+      [from, to].every((end) => end === id || placed.has(end)),
     );
+    const main = mainLinks(drawn);
     const lines = drawn.filter(({ from, to }) => from !== id && to !== id);
-    const credits = lines.filter((line) => !isHint(line));
+    const strong = lines.filter((line) => main.has(line));
     const joined = drawn.filter((link) => link.from === id || link.to === id);
     const otherEnd = (link: BoardLink) => (link.from === id ? link.to : link.from);
     const linked = new Set(joined.map(otherEnd));
-    const hinted = new Set(joined.filter(isHint).map(otherEnd));
+    const faint = new Set(joined.filter((link) => !main.has(link)).map(otherEnd));
 
     let best: Point = { x: width / 2, y: height / 2 };
     let bestCost = Infinity;
@@ -148,14 +147,14 @@ export function layoutBoard(
           if (dx < label + 8 && dy < 112) cost += dx < label / 2 + 28 && dy < 90 ? 180 : 60;
           cost += short(distance, wantedLink * (linked.has(other) ? 0.8 : 1.2)) * 4;
           if (linked.has(other)) {
-            const weight = hinted.has(other) ? HINT_WEIGHT : 1;
+            const weight = faint.has(other) ? FAINT_WEIGHT : 1;
             cost += (Math.max(0, distance - wantedLink) / wantedLink) * 1.5;
             for (const [third, obstacle] of placed) {
               if (cost >= bestCost) break;
               if (third === other) continue;
               cost += passing(toSegment(obstacle, spot, point), 56) * weight;
             }
-            for (const line of credits) {
+            for (const line of strong) {
               if (line.from === other || line.to === other) continue;
               if (crosses(spot, point, placed.get(line.from)!, placed.get(line.to)!)) cost += 5;
             }
@@ -164,7 +163,7 @@ export function layoutBoard(
         for (const line of lines) {
           if (cost >= bestCost) break;
           const distance = toSegment(spot, placed.get(line.from)!, placed.get(line.to)!);
-          cost += passing(distance, 72) * (isHint(line) ? HINT_WEIGHT : 1);
+          cost += passing(distance, 72) * (main.has(line) ? 1 : FAINT_WEIGHT);
         }
         if (cost < bestCost) {
           bestCost = cost;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { boardPath, isHint, visibleLinks } from "@/lib/board";
+import { boardPath, mainLinks } from "@/lib/board";
 import type { BoardLink, Entity, Puzzle } from "@/lib/types";
 import { entityKind } from "./EntityBadge";
 import { EntityCircle } from "./EntityCircle";
@@ -13,6 +13,11 @@ interface ConnectionBoardProps {
   nodes: Entity[];
   links: BoardLink[];
 }
+
+const isOnRoute = (route: string[], { from, to }: BoardLink) =>
+  route.includes(from) &&
+  route.includes(to) &&
+  Math.abs(route.indexOf(from) - route.indexOf(to)) === 1;
 
 /** Every entity is a circle in open space, with a line for each connection. */
 export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) {
@@ -30,23 +35,21 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
   }, []);
 
   const height = boardHeight(width, nodes.length - 2);
-  const { points, labels, lines, credits } = useMemo(() => {
+  const { points, main, route, labels } = useMemo(() => {
     const points = layoutBoard(nodes.map(({ id }) => id), links, width);
-    const lines = visibleLinks(links);
-    const credits = lines.filter((link) => !isHint(link));
-    const labels: Point[] = [];
-    for (const { from, to } of credits) {
-      labels.push(
-        placeLabel(points.get(from)!, points.get(to)!, points.values(), labels, width),
-      );
+    const main = mainLinks(links);
+    const route = boardPath(links, puzzle.start.id, puzzle.target.id) ?? [];
+    const labels: { link: BoardLink; movie: Entity; spot: Point }[] = [];
+    for (const link of links) {
+      const { from, to, movie } = link;
+      if (!movie || !(main.has(link) || isOnRoute(route, link))) continue;
+      const taken = labels.map(({ spot }) => spot);
+      const spot = placeLabel(points.get(from)!, points.get(to)!, points.values(), taken, width);
+      labels.push({ link, movie, spot });
     }
-    return { points, labels, lines, credits };
-  }, [nodes, links, width]);
-  const route = boardPath(lines, puzzle.start.id, puzzle.target.id) ?? [];
-  const onRoute = ({ from, to }: BoardLink) =>
-    route.includes(from) &&
-    route.includes(to) &&
-    Math.abs(route.indexOf(from) - route.indexOf(to)) === 1;
+    return { points, main, route, labels };
+  }, [nodes, links, width, puzzle]);
+  const onRoute = (link: BoardLink) => isOnRoute(route, link);
   const names = new Map(nodes.map(({ id, name }) => [id, name]));
 
   return (
@@ -54,7 +57,7 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
       {width > 0 && (
         <>
           <svg aria-hidden width={width} height={height} className="absolute inset-0">
-            {lines.map((link) => {
+            {links.map((link) => {
               const a = points.get(link.to)!;
               const b = points.get(link.from)!;
               return (
@@ -64,33 +67,30 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
                   y1={a.y}
                   x2={b.x}
                   y2={b.y}
-                  pathLength={isHint(link) ? undefined : 1}
-                  className={
-                    isHint(link)
-                      ? "board-hint stroke-muted/80 stroke-[1.5]"
-                      : `board-line ${onRoute(link) ? "stroke-marquee stroke-[2.5]" : "stroke-ink/70 stroke-2"}`
-                  }
+                  pathLength={1}
+                  className={`board-line ${
+                    onRoute(link)
+                      ? "stroke-marquee stroke-[2.5]"
+                      : main.has(link)
+                        ? "stroke-ink/70 stroke-2"
+                        : "stroke-muted/40 stroke-1"
+                  }`}
                 />
               );
             })}
           </svg>
-          {/* Before the circles, so that a name is never covered by a role. */}
-          {credits.map((link, index) => {
-            const { x, y } = labels[index];
+          {/* Before the circles, so that a name is never covered by a movie. */}
+          {labels.map(({ link, movie, spot }) => {
             return (
               <span
                 key={`${link.from}-${link.to}`}
                 aria-hidden
-                className={`board-node pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border bg-bg px-1.5 py-px text-center text-[0.625rem] leading-tight font-medium tracking-wide whitespace-nowrap ${
+                className={`board-node pointer-events-none absolute w-max max-w-24 sm:max-w-28 -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-bg px-1.5 py-px text-center text-[0.6875rem] leading-tight font-medium ${
                   onRoute(link) ? "border-marquee text-ink" : "border-line text-muted"
                 }`}
-                style={{ left: x, top: y }}
+                style={{ left: spot.x, top: spot.y }}
               >
-                {link.roles.map((role) => (
-                  <span key={role} className="block">
-                    {role}
-                  </span>
-                ))}
+                <span className="line-clamp-2">{movie.name}</span>
               </span>
             );
           })}
@@ -98,15 +98,13 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
             {nodes.map((entity, index) => {
               const { x, y } = points.get(entity.id)!;
               const end = index === 0 ? "Start" : index === 1 ? "Target" : null;
-              const joined = lines.filter(
-                ({ from, to }) => from === entity.id || to === entity.id,
-              );
-              const namesOf = (group: BoardLink[]) =>
-                group
-                  .map(({ from, to }) => names.get(from === entity.id ? to : from))
-                  .join(", ");
-              const linkedTo = namesOf(joined.filter((link) => !isHint(link)));
-              const workedWith = namesOf(joined.filter(isHint));
+              const linkedTo = links
+                .filter(({ from, to }) => from === entity.id || to === entity.id)
+                .map(({ from, to, movie }) => {
+                  const name = names.get(from === entity.id ? to : from);
+                  return movie ? `${name} through ${movie.name}` : name;
+                })
+                .join(", ");
               return (
                 <li
                   key={entity.id}
@@ -133,9 +131,7 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
                     )}
                     <span className="sr-only">
                       {entityKind(entity).label}.{" "}
-                      {linkedTo && `Linked to ${linkedTo}. `}
-                      {workedWith && `Has worked with ${workedWith}, movie not named yet.`}
-                      {joined.length === 0 && "Not linked to anything yet."}
+                      {linkedTo ? `Linked to ${linkedTo}.` : "Not linked to anything yet."}
                     </span>
                   </div>
                 </li>

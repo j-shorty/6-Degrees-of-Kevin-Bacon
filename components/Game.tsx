@@ -7,13 +7,14 @@ import { DifficultyTabs, PANEL_ID, tabId } from "./DifficultyTabs";
 import { GameHeader } from "./GameHeader";
 import { PuzzleError, PuzzleSkeleton } from "./LoadStates";
 import { PuzzleBoard } from "./PuzzleBoard";
-import { guessesUsed, useGame } from "./useGame";
+import { guessesUsed, roundPoints, useGame } from "./useGame";
 
 export function Game() {
   const {
     state,
     round,
     submitGuess,
+    takeHint,
     selectDifficulty,
     newSet,
     showPath,
@@ -37,11 +38,12 @@ export function Game() {
       <GameHeader
         score={
           round && {
-            misses: round.misses,
             guesses: guessesUsed(round),
-            par: round.puzzle.par,
+            points: round.status === "lost" ? 0 : roundPoints(round),
+            playing: round.status === "playing",
           }
         }
+        total={state.total}
       />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:border-b sm:border-line">
         <DifficultyTabs
@@ -69,6 +71,7 @@ export function Game() {
             inputRef={inputRef}
             resultRef={resultRef}
             onGuess={submitGuess}
+            onHint={takeHint}
             onShowPath={showPath}
           />
         ) : loading ? (

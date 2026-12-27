@@ -12,7 +12,6 @@ import { LoaderCircle, Search } from "lucide-react";
 import type { Entity, SearchResult } from "@/lib/types";
 import { searchEntities } from "./api";
 import { plural } from "./copy";
-import { EntityBadge } from "./EntityBadge";
 
 const DEBOUNCE_MS = 120;
 
@@ -119,13 +118,13 @@ export function SearchCombobox({
     : !settled
       ? "Searching…"
       : results.length === 0
-        ? `No movies or people match “${text}”.`
+        ? `No actors match “${text}”.`
         : plural(results.length, "result");
 
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={`${id}-input`} className="sr-only">
-        Add a movie or person
+        Add an actor
       </label>
       <div className="relative">
         {busy ? (
@@ -155,7 +154,7 @@ export function SearchCombobox({
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="go"
-          placeholder="Search for a movie or person"
+          placeholder="Search for an actor"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -180,7 +179,7 @@ export function SearchCombobox({
                 ref={listRef}
                 id={`${id}-list`}
                 role="listbox"
-                aria-label="Movies and people"
+                aria-label="Actors"
                 className="max-h-80 overflow-y-auto py-1"
               >
                 {results.map((entity, index) => (
@@ -193,7 +192,7 @@ export function SearchCombobox({
                     onClick={() => {
                       if (!busy) onChoose(entity);
                     }}
-                    className={`flex min-h-11 cursor-pointer items-center justify-between gap-4 px-3 py-2 ${
+                    className={`flex min-h-11 cursor-pointer items-center px-3 py-2 ${
                       index === activeIndex ? "bg-raised" : ""
                     }`}
                   >
@@ -204,14 +203,6 @@ export function SearchCombobox({
                           Known for {entity.knownFor}
                         </span>
                       )}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      {entity.year !== undefined && (
-                        <span className="text-sm tabular-nums text-muted">
-                          {entity.year}
-                        </span>
-                      )}
-                      <EntityBadge entity={entity} />
                     </span>
                   </li>
                 ))}

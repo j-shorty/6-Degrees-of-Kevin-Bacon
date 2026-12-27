@@ -1,27 +1,12 @@
-import { Clapperboard, Drama, Film, Music, type LucideIcon } from "lucide-react";
-import type { Entity, PersonRole } from "@/lib/types";
+import { Drama, Film } from "lucide-react";
+import type { Entity } from "@/lib/types";
 
-type BadgeKind = PersonRole | "movie";
-
-const BADGES: Record<
-  BadgeKind,
-  { label: string; Icon: LucideIcon; className: string }
-> = {
+const KINDS = {
   movie: { label: "Movie", Icon: Film, className: "text-movie" },
-  actor: { label: "Actor", Icon: Drama, className: "text-actor" },
-  director: {
-    label: "Director",
-    Icon: Clapperboard,
-    className: "text-director",
-  },
-  composer: { label: "Composer", Icon: Music, className: "text-composer" },
+  person: { label: "Actor", Icon: Drama, className: "text-actor" },
 };
 
-export function entityKind(entity: Entity) {
-  return BADGES[
-    entity.type === "movie" ? "movie" : (entity.primaryRole ?? "actor")
-  ];
-}
+export const entityKind = (entity: Entity) => KINDS[entity.type];
 
 export function EntityBadge({ entity }: { entity: Entity }) {
   const { label, Icon, className } = entityKind(entity);

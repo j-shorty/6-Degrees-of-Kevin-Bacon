@@ -19,8 +19,6 @@
 
   --color-movie: #c3b1f0;
   --color-actor: #8fc1ee;
-  --color-director: #f5a283;
-  --color-composer: #93d3b4;
 }
 
 html {
@@ -80,16 +78,9 @@ body {
   animation: board-line 450ms ease-out both;
 }
 
-/* Two people who worked together, on a movie nobody has named yet. */
-.board-hint {
-  stroke-dasharray: 5 6;
-  animation: board-node 450ms ease-out both;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .board-node,
   .board-line,
-  .board-hint,
   .path-reveal {
     animation: none;
   }

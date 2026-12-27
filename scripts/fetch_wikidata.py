@@ -8,7 +8,7 @@ raw_data/wikidata.json:
   languages  {IMDb ID: number of Wikipedia languages and sister sites covering it}
              for the best-known movies and the people in them
 
-Usage: python scripts/fetch_wikidata.py [--min-year 1990]
+Usage: python scripts/fetch_wikidata.py
 """
 
 import argparse
@@ -36,7 +36,7 @@ COUNTRIES = "?film wdt:P495 ?value ."
 CAST = "?film wdt:P161|wdt:P725 ?person . ?person wdt:P345 ?value ."
 LANGUAGES = "?film wikibase:sitelinks ?value ."
 # Whose fame to measure: the most-voted movies, and people in two or more of them.
-FAMOUS_MOVIES = 1000
+FAMOUS_MOVIES = 1500
 
 
 def query(tconsts, pattern):
@@ -85,11 +85,10 @@ def look_up(tconsts, pattern, value_format):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--min-year", type=int, default=1990)
-    args = parser.parse_args()
+    parser.parse_args()
 
     cache = json.loads((RAW / ".cache" / "candidates.json").read_text(encoding="utf-8"))
-    movies = [m[0] for m in cache["rows"]["movies"] if m[2] >= args.min_year]
+    movies = [m[0] for m in cache["rows"]["movies"]]
     countries = look_up(movies, COUNTRIES, r"Q\d+")
     print(f"Countries for {sum(map(bool, countries.values()))} of {len(movies)} movies")
     us_movies = [t for t in movies if UNITED_STATES in countries[t]]
@@ -99,7 +98,7 @@ def main():
     votes = cache["rows"]["votes"]
     top = sorted(us_movies, key=lambda t: -votes[t])[:FAMOUS_MOVIES]
     movies_of = defaultdict(set)
-    for tconst, _, nconst, _ in cache["rows"]["credits"]:
+    for tconst, _, nconst in cache["rows"]["credits"]:
         movies_of[nconst].add(tconst)
     top_set = set(top)
     people = sorted(n for n, credits in movies_of.items() if len(credits & top_set) > 1)

@@ -1,34 +1,32 @@
 # 6 Degrees of Kevin Bacon
 
-A Next.js web game: connect two famous names through the movies people made together.
+A Next.js web game: connect two famous movies through the actors in them.
 
 ## Rules
 
-- **People connect through movies.** Add any movie or person, in any order. A solid line joins a person to a movie they `ACTED IN`, `DIRECTED` or `COMPOSED FOR`. Join the start to the target with solid lines to win.
-- **A dashed line is a hint.** It joins two people who worked together, without saying where. Name the movie to link them.
-- **You get 9 guesses.** A guess with no line of either kind is a miss, and the 5th miss ends the game early. It stays on the board and can still be linked up later.
-- **Your score is your guesses against par.** Par is the fewest that can solve the puzzle using every credit in the data, so it can be matched but never beaten.
+- **Name actors, in any order.** An actor links to the start or target if they were in it, and to another actor if they have made a movie together. The line shows which movie. Join the start to the target to win.
+- **You get 9 guesses.** Every actor you enter uses one, connected or not. Entering someone already on the board is ignored.
+- **Par is always 2.** No single actor was in both movies, and at least two pairs of well-known actors join them. The optimal path uses main parts, never cameos.
+- **One hint per puzzle.** It gives the year and genres of the movie in the middle of the optimal path, never a name.
 
-| | Shape | Par |
-| --- | --- | --- |
-| Easy | Person to movie | 2 |
-| Medium | Person to person | 3 |
-| Hard | Person to movie | 4 |
+| | Pairs of well-known actors that work | Points at par | Each extra guess | Hint |
+| --- | --- | --- | --- | --- |
+| Easy | 5 or more | 100 | -10 | -25 |
+| Medium | 3 or 4 | 200 | -20 | -50 |
+| Hard | 2 | 300 | -30 | -75 |
 
-Every puzzle has at least 3 shortest routes through well-known names. New Puzzle deals all three levels together.
-
-The movies are US productions and co-productions from 1990 on; the people can be from anywhere. The only composers who can be links are John Williams, Hans Zimmer and Ludwig Göransson. Movies scored by others still appear.
-
-The levels and limits are constants at the end of `lib/types.ts`.
+A loss scores 0. The total lasts until the page is reloaded. The levels and limits are constants at the end of `lib/types.ts`, and the scoring is in `lib/score.ts`.
 
 ## The two datasets
 
 | | Used for | Contents |
 | --- | --- | --- |
-| `data/graph.json` | Search, checking guesses, par | Every connection we can find: IMDb's main credits plus Wikidata's fuller cast lists |
-| `data/fair.json` | Starts, targets and the optimal path | The 500 best-known movies, the 250 best-known people, the 3 composers and every credit between them. Starts and targets are the top 120 live-action movies and 100 people |
+| `data/graph.json` | Search and checking guesses | The complete set: US productions and co-productions of any year, animated ones included, and everyone who acted in them, from any country |
+| `data/fair.json` | Starts, targets, optimal paths and hints | The fair set: the 500 best-known live-action movies from 1990 on and the 300 best-known actors. Starts and targets are the top 120 movies |
 
-"Best known" combines how many Wikipedia languages cover a name with IMDb votes. People only get votes from movies they direct or are billed in the first three for. The sizes are constants at the top of `scripts/build_graph.py`.
+So *The Shining* or *Toy Story* can link two actors, but no puzzle needs them. Documentaries are left out, because people appear in them as themselves, and so are actors with only one movie in the set.
+
+"Best known" combines how many Wikipedia languages cover a name with IMDb votes. Actors only get votes from movies they are billed in the first three for. The sizes are constants at the top of `scripts/build_graph.py`.
 
 ## Development
 
@@ -41,7 +39,7 @@ npm run dev
 | --- | --- |
 | `npm run build` | Production build |
 | `npm run lint` | ESLint |
-| `npm test` | Graph engine tests |
+| `npm test` | Engine, scoring, board and API tests |
 | `npm run smoke` | End-to-end API checks against a running server (`BASE_URL`, default `http://localhost:3000`) |
 
 ## Rebuilding the data
