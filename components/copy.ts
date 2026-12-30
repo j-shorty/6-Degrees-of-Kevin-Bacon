@@ -17,3 +17,7 @@ export function listNames(names: string[]) {
     ? names.join("")
     : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
+
+/** Every name: "A and B", "A, B, C and D" */
+export const listAll = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;

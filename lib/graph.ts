@@ -3,13 +3,14 @@
  * so client components should import from lib/types.ts instead.
  *
  * The complete set decides what connects. The fair set, a small part of it
- * with well-known names only, supplies the puzzles and the routes we show.
+ * with well-known names only, supplies the puzzles and the answers we show.
  */
 import fairJson from "@/data/fair.json";
 import graphJson from "@/data/graph.json";
 import {
   DIFFICULTIES,
   LEVELS,
+  MAX_SOLUTIONS,
   type BoardLink,
   type Difficulty,
   type Entity,
@@ -17,30 +18,31 @@ import {
   type GraphFile,
   type HintResponse,
   type Links,
-  type PathResponse,
   type PuzzleSet,
   type SearchResult,
+  type Solution,
+  type SolutionsResponse,
 } from "./types";
 
-/** Added to a route through a cameo. Obscurity adds up to less than this. */
-const CAMEO_COST = 3;
+/** Added for each link through a cameo. Obscurity adds up to far less than this. */
+const CAMEO_COST = 100;
 
-/** Starts whose targets are pooled for each puzzle. */
-const POOLED_STARTS = 3;
+/** Random puzzles tried before giving up. A few are enough with the real data. */
+const ATTEMPTS = 2000;
 
 export interface Graph {
   readonly entities: readonly Entity[];
   getEntity(id: string): Entity | undefined;
   /** An actor's movies or a movie's cast, in the complete set. */
   getCredits(id: string): ReadonlySet<string>;
-  /** The line from an actor to one of the two ends, or null if they weren't in it. */
-  linkToEnd(actor: string, end: string): BoardLink | null;
-  /** The line between two actors who share a movie other than the ends, or null. */
-  linkActors(from: string, to: string, ends: readonly string[]): BoardLink | null;
-  /** The best-known way to join two movies through two actors in the fair set, or null. */
-  bestRoute(start: string, target: string): PathResponse | null;
-  /** Describes the movie in the middle of the best route, without naming anything. */
-  hint(start: string, target: string): HintResponse | null;
+  /** The line from an actor to one of the puzzle's movies, or null if they weren't in it. */
+  linkToMovie(actor: string, movie: string): BoardLink | null;
+  /** The line between two actors who share a movie outside the puzzle, or null. */
+  linkActors(from: string, to: string, puzzle: readonly string[]): BoardLink | null;
+  /** Every way to join these movies with one well-known actor from each, or null. */
+  solutions(movies: readonly string[]): SolutionsResponse | null;
+  /** Describes a linking movie in the best-known answer, without naming anything. */
+  hint(movies: readonly string[]): HintResponse | null;
   /** Finds actors by name. */
   search(query: string, limit?: number): SearchResult[];
   /** `random` must return values in [0, 1), like Math.random. */
@@ -126,10 +128,16 @@ function shared(a: ReadonlySet<string>, b: ReadonlySet<string>): string[] {
   return [...few].filter((id) => many.has(id));
 }
 
-interface Route {
-  /** Actor in the start, the movie the two share, actor in the target. */
-  middle: [string, string, string];
+interface Meeting {
+  movie: string;
   /** Lower is better known. A cameo costs more than any main part. */
+  cost: number;
+}
+
+/** One actor from each movie, by id. */
+interface Answer {
+  actors: string[];
+  links: { from: string; to: string; movie: string }[];
   cost: number;
 }
 
@@ -163,14 +171,14 @@ export function createGraph(complete: GraphFile, fair: FairFile): Graph {
     ranked.forEach((id, index) => obscurity.set(id, index / ranked.length));
   }
 
-  function linkToEnd(actor: string, end: string): BoardLink | null {
-    return getCredits(actor).has(end) ? { from: actor, to: end, movie: null } : null;
+  function linkToMovie(actor: string, movie: string): BoardLink | null {
+    return getCredits(actor).has(movie) ? { from: actor, to: movie, movie: null } : null;
   }
 
-  function linkActors(from: string, to: string, ends: readonly string[]): BoardLink | null {
-    // Two actors who only share an end are both linked to it already.
+  function linkActors(from: string, to: string, puzzle: readonly string[]): BoardLink | null {
+    // Two actors who only share one of the puzzle's movies are both linked to it already.
     const movies = shared(getCredits(from), getCredits(to))
-      .filter((id) => !ends.includes(id))
+      .filter((id) => !puzzle.includes(id))
       .map((id) => entityById.get(id)!)
       .sort(byPopularity);
     return movies.length > 0 ? { from, to, movie: movies[0] } : null;
@@ -180,46 +188,92 @@ export function createGraph(complete: GraphFile, fair: FairFile): Graph {
     actors.every((actor) => mains.get(movie)!.has(actor)) ? 0 : CAMEO_COST;
 
   /** The best-known movie two fair actors share, preferably with main parts for both. */
-  const meetings = new Map<string, string | null>();
-  function meeting(a: string, b: string): string | null {
+  const meetings = new Map<string, Meeting | null>();
+  function meeting(a: string, b: string): Meeting | null {
     const key = a < b ? `${a} ${b}` : `${b} ${a}`;
-    let movie = meetings.get(key);
-    if (movie === undefined) {
-      const movies = shared(getKnown(a), getKnown(b));
-      const cost = (id: string) => obscurity.get(id)! + cameoCost(id, [a, b]);
-      movies.sort((x, y) => cost(x) - cost(y));
-      movie = movies[0] ?? null;
-      meetings.set(key, movie);
-    }
-    return movie;
-  }
-
-  /** One route for each pair of fair actors that joins the two movies, best known first. */
-  function routesBetween(start: string, target: string): Route[] {
-    if (shared(getCredits(start), getCredits(target)).length > 0) return [];
-    const routes: Route[] = [];
-    for (const a of mains.get(start) ?? []) {
-      for (const b of mains.get(target) ?? []) {
-        const movie = meeting(a, b);
-        if (movie === null) continue;
-        const middle: Route["middle"] = [a, movie, b];
-        const cost = middle.reduce((sum, id) => sum + obscurity.get(id)!, cameoCost(movie, [a, b]));
-        routes.push({ middle, cost });
+    let best = meetings.get(key);
+    if (best === undefined) {
+      best = null;
+      for (const movie of shared(getKnown(a), getKnown(b))) {
+        const cost = obscurity.get(movie)! + cameoCost(movie, [a, b]);
+        if (!best || cost < best.cost) best = { movie, cost };
       }
+      meetings.set(key, best);
     }
-    return routes.sort((x, y) => x.cost - y.cost);
+    return best;
   }
 
-  function bestRoute(start: string, target: string): PathResponse | null {
-    const routes = routesBetween(start, target);
-    if (routes.length === 0) return null;
-    const ids = [start, ...routes[0].middle, target];
-    return { path: ids.map((id) => entityById.get(id)!), routes: routes.length };
+  /** The best-known links that join all these actors to each other, or null. */
+  function join(actors: readonly string[]): Pick<Answer, "links" | "cost"> | null {
+    const links: Answer["links"] = [];
+    let cost = 0;
+    const joined = new Set([actors[0]]);
+    while (joined.size < actors.length) {
+      let next: (Meeting & { from: string; to: string }) | null = null;
+      for (const from of joined) {
+        for (const to of actors) {
+          if (joined.has(to)) continue;
+          const met = meeting(from, to);
+          if (met && (!next || met.cost < next.cost)) next = { ...met, from, to };
+        }
+      }
+      if (!next) return null;
+      joined.add(next.to);
+      cost += next.cost;
+      links.push({ from: next.from, to: next.to, movie: next.movie });
+    }
+    return { links, cost };
   }
 
-  function hint(start: string, target: string): HintResponse | null {
-    const movie = bestRoute(start, target)?.path[2];
-    return movie ? { year: movie.year!, genres: fair.genres[movie.id] } : null;
+  const apart = (a: string, b: string) => shared(getCredits(a), getCredits(b)).length === 0;
+
+  /** Every choice of one well-known actor per movie that joins them all, best known first. */
+  function answersFor(movies: readonly string[]): Answer[] {
+    if (movies.some((a, i) => movies.slice(i + 1).some((b) => a === b || !apart(a, b)))) return [];
+    const answers: Answer[] = [];
+    const actors: string[] = [];
+    const choose = () => {
+      if (actors.length === movies.length) {
+        const joined = join(actors);
+        if (!joined) return;
+        const cost = actors.reduce((sum, id) => sum + obscurity.get(id)!, joined.cost);
+        answers.push({ actors: [...actors], links: joined.links, cost });
+        return;
+      }
+      for (const actor of mains.get(movies[actors.length]) ?? []) {
+        actors.push(actor);
+        choose();
+        actors.pop();
+      }
+    };
+    choose();
+    return answers.sort((a, b) => a.cost - b.cost);
+  }
+
+  function solutions(movies: readonly string[]): SolutionsResponse | null {
+    const answers = answersFor(movies);
+    if (answers.length === 0) return null;
+    const entity = (id: string) => entityById.get(id)!;
+    return {
+      solutions: answers.slice(0, MAX_SOLUTIONS).map(
+        ({ actors, links }): Solution => ({
+          actors: actors.map(entity),
+          links: links.map(({ from, to, movie }) => ({
+            from: entity(from),
+            to: entity(to),
+            movie: entity(movie),
+          })),
+        }),
+      ),
+      total: answers.length,
+    };
+  }
+
+  function hint(movies: readonly string[]): HintResponse | null {
+    const links = answersFor(movies)[0]?.links;
+    if (!links) return null;
+    const [movie] = links.map((link) => link.movie).sort((a, b) => obscurity.get(a)! - obscurity.get(b)!);
+    return { year: entityById.get(movie)!.year!, genres: fair.genres[movie] };
   }
 
   function search(query: string, limit = 10): SearchResult[] {
@@ -239,52 +293,74 @@ export function createGraph(complete: GraphFile, fair: FairFile): Graph {
     });
   }
 
-  type Targets = Record<Difficulty, string[]>;
-  const knownTargets = new Map<string, Targets>();
-
-  /** Every movie that makes a fair puzzle with `start`, by difficulty. */
-  function targetsFor(start: string): Targets {
-    let targets = knownTargets.get(start);
-    if (!targets) {
-      targets = { easy: [], medium: [], hard: [] };
-      for (const target of fair.ends) {
-        if (target === start) continue;
-        const routes = routesBetween(start, target);
-        // The optimal path must not need a cameo.
-        if (routes.length === 0 || routes[0].cost >= CAMEO_COST) continue;
-        const count = routes.length;
-        const difficulty = DIFFICULTIES.find((name) => {
-          const [fewest, most] = LEVELS[name].routes;
-          return count >= fewest && count <= most;
-        });
-        if (difficulty) targets[difficulty].push(target);
-      }
-      knownTargets.set(start, targets);
+  /** The movies each actor has a main part in, of those a puzzle may ask for. */
+  const endsWith = new Map<string, string[]>();
+  for (const end of fair.ends) {
+    for (const actor of mains.get(end) ?? []) {
+      endsWith.set(actor, [...(endsWith.get(actor) ?? []), end]);
     }
-    return targets;
+  }
+  const partners = new Map<string, string[]>();
+  /** Actors who have shared a movie with this one, both in main parts. */
+  function partnersOf(actor: string): string[] {
+    let found = partners.get(actor);
+    if (!found) {
+      found = [...endsWith.keys()].filter((other) => {
+        const met = other === actor ? null : meeting(actor, other);
+        return met !== null && met.cost < CAMEO_COST;
+      });
+      partners.set(actor, found);
+    }
+    return found;
+  }
+
+  /**
+   * Movies that one actor each can join, grown outwards from an actor. Drawn at
+   * random, four or six famous movies hardly ever have a well-known answer.
+   */
+  function growMovies(count: number, used: ReadonlySet<string>, random: () => number): string[] | null {
+    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+    const free = fair.ends.filter((id) => !used.has(id) && mains.get(id)!.size > 0);
+    if (free.length === 0) return null;
+    const movies = [pick(free)];
+    const actors = [pick([...mains.get(movies[0])!])];
+    while (movies.length < count) {
+      const ways = new Map<string, string[]>();
+      for (const partner of new Set(actors.flatMap(partnersOf))) {
+        for (const end of endsWith.get(partner)!) {
+          if (used.has(end)) continue;
+          ways.set(end, [...(ways.get(end) ?? []), partner]);
+        }
+      }
+      // By movie and not by actor, so that the busiest actors don't decide every puzzle.
+      const next = shuffled([...ways.keys()], random).find((end) =>
+        movies.every((movie) => movie !== end && apart(movie, end)),
+      );
+      if (next === undefined) return null;
+      movies.push(next);
+      actors.push(pick(ways.get(next)!));
+    }
+    return shuffled(movies, random);
   }
 
   function generatePuzzleSet(random: () => number = Math.random): PuzzleSet {
     const used = new Set<string>();
     const generate = (difficulty: Difficulty) => {
-      // Pooled, so that a start with only a few targets doesn't keep dealing the same puzzle.
-      const pool: [string, string][] = [];
-      let pooled = 0;
-      for (const start of shuffled(fair.ends, random)) {
-        if (used.has(start)) continue;
-        const targets = targetsFor(start)[difficulty].filter((id) => !used.has(id));
-        pool.push(...targets.map((target): [string, string] => [start, target]));
-        if (targets.length > 0 && ++pooled === POOLED_STARTS) break;
+      const level = LEVELS[difficulty];
+      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const movies = growMovies(level.movies, used, random);
+        if (!movies) continue;
+        const answers = answersFor(movies);
+        // The best-known answer must not need a cameo.
+        if (answers.length < level.answers || answers[0].cost >= CAMEO_COST) continue;
+        for (const id of movies) used.add(id);
+        return {
+          id: `${difficulty}-${crypto.randomUUID()}`,
+          difficulty,
+          movies: movies.map((id) => entityById.get(id)!),
+        };
       }
-      if (pool.length === 0) throw new Error(`No fair ${difficulty} puzzle is left`);
-      const [start, target] = pool[Math.floor(random() * pool.length)];
-      used.add(start).add(target);
-      return {
-        id: `${difficulty}-${crypto.randomUUID()}`,
-        difficulty,
-        start: entityById.get(start)!,
-        target: entityById.get(target)!,
-      };
+      throw new Error(`No fair ${difficulty} puzzle is left`);
     };
     return Object.fromEntries(
       DIFFICULTIES.map((difficulty) => [difficulty, generate(difficulty)]),
@@ -295,9 +371,9 @@ export function createGraph(complete: GraphFile, fair: FairFile): Graph {
     entities,
     getEntity: (id) => entityById.get(id),
     getCredits,
-    linkToEnd,
+    linkToMovie,
     linkActors,
-    bestRoute,
+    solutions,
     hint,
     search,
     generatePuzzleSet,

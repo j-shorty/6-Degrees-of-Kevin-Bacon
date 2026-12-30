@@ -1,5 +1,5 @@
 import type { Entity } from "@/lib/types";
-import { entityKind } from "./EntityBadge";
+import { entityKind } from "./entityKind";
 
 interface EntityCircleProps {
   entity: Entity;

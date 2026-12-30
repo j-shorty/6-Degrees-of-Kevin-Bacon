@@ -1,19 +1,24 @@
 # 6 Degrees of Kevin Bacon
 
-A Next.js web game: connect two famous movies through the actors in them.
+A Next.js web game: connect famous movies through the actors in them.
 
 ## Rules
 
-- **Name actors, in any order.** An actor links to the start or target if they were in it, and to another actor if they have made a movie together. The line shows which movie. Join the start to the target to win.
-- **You get 9 guesses.** Every actor you enter uses one, connected or not. Entering someone already on the board is ignored.
-- **Par is always 2.** No single actor was in both movies, and at least two pairs of well-known actors join them. The optimal path uses main parts, never cameos.
-- **One hint per puzzle.** It gives the year and genres of the movie in the middle of the optimal path, never a name.
+- **Name actors, in any order.** An actor links to a movie on the board if they were in it, and to another actor if they have made a movie together. The line shows which movie. Join every movie to win.
+- **Every actor you enter uses a guess**, connected or not. Entering someone already on the board is ignored.
+- **Par is the number of movies.** No actor was in two of them, so each needs one of its own. Every puzzle can be solved at par with well-known actors in main parts, never cameos.
+- **There are usually many optimal answers.** The result says whether yours was one, and lists the other well-known ones if you're curious.
+- **One hint per puzzle.** It gives the year and genres of a movie that links two actors in an optimal answer, never a name.
 
-| | Pairs of well-known actors that work | Points at par | Each extra guess | Hint |
-| --- | --- | --- | --- | --- |
-| Easy | 5 or more | 100 | -10 | -25 |
-| Medium | 3 or 4 | 200 | -20 | -50 |
-| Hard | 2 | 300 | -30 | -75 |
+| | Movies to connect (par) | Guesses | Points at par | Each extra guess | Hint |
+| --- | --- | --- | --- | --- | --- |
+| Easy | 2 | 9 | 100 | -10 | -25 |
+| Medium | 4 | 11 | 200 | -20 | -50 |
+| Hard | 6 | 13 | 300 | -30 | -75 |
+
+More movies, and not movies further apart, is what makes a puzzle hard: almost any two famous movies are only two actors apart.
+
+Drag the map to move it. Pinch, hold Ctrl and scroll, or use the buttons to zoom.
 
 A loss scores 0. The total lasts until the page is reloaded. The levels and limits are constants at the end of `lib/types.ts`, and the scoring is in `lib/score.ts`.
 
@@ -22,7 +27,7 @@ A loss scores 0. The total lasts until the page is reloaded. The levels and limi
 | | Used for | Contents |
 | --- | --- | --- |
 | `data/graph.json` | Search and checking guesses | The complete set: US productions and co-productions of any year, animated ones included, and everyone who acted in them, from any country |
-| `data/fair.json` | Starts, targets, optimal paths and hints | The fair set: the 500 best-known live-action movies from 1990 on and the 300 best-known actors. Starts and targets are the top 120 movies |
+| `data/fair.json` | Puzzles, optimal answers and hints | The fair set: the 500 best-known live-action movies from 1990 on and the 300 best-known actors. Puzzles connect the top 120 movies |
 
 So *The Shining* or *Toy Story* can link two actors, but no puzzle needs them. Documentaries are left out, because people appear in them as themselves, and so are actors with only one movie in the set.
 

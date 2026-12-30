@@ -1,8 +1,6 @@
-import { MAX_GUESSES, PAR } from "@/lib/types";
-
 interface GameHeaderProps {
   /** Null while no puzzle is loaded. */
-  score: { guesses: number; points: number; playing: boolean } | null;
+  score: { guesses: number; limit: number; par: number; points: number; playing: boolean } | null;
   total: number;
 }
 
@@ -15,8 +13,8 @@ export function GameHeader({ score, total }: GameHeaderProps) {
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-muted">
         {score && (
           <>
-            <Count label="Guesses" value={`${score.guesses} / ${MAX_GUESSES}`} />
-            <Count label="Par" value={PAR} />
+            <Count label="Guesses" value={`${score.guesses} / ${score.limit}`} />
+            <Count label="Par" value={score.par} />
             <Count label={score.playing ? "Playing for" : "Scored"} value={score.points} />
           </>
         )}

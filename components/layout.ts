@@ -11,15 +11,48 @@ const TOP = 58;
 const BOTTOM = 92;
 const GRID = 20;
 
-export const isNarrow = (width: number) => width < 640;
-/** Guesses that fit before the board starts to grow. */
-const ROOMY = 8;
-/** The board grows downwards as it fills up. */
-export function boardHeight(width: number, guesses: number): number {
-  const [base, step] = isNarrow(width) ? [900, 110] : width < 960 ? [640, 45] : [560, 35];
-  return base + Math.max(0, guesses - ROOMY) * step;
+/** Phones, tablets held upright, and everything wider. */
+export type Shape = "tall" | "medium" | "wide";
+export const shapeFor = (width: number): Shape =>
+  width < 640 ? "tall" : width < 960 ? "medium" : "wide";
+
+export interface BoardMap {
+  width: number;
+  height: number;
+  /** Width of the names under the circles. */
+  label: number;
+  /** Where the puzzle's movies go, as shares of the free space. */
+  spots: Point[];
 }
-export const labelWidth = (width: number) => (isNarrow(width) ? 92 : 124);
+
+/** Rows of movies from the top edge to the bottom one, which leaves the middle for guesses. */
+function rows(columns: number, count: number): Point[] {
+  return Array.from({ length: columns * count }, (_, i) => ({
+    x: (i % columns) / (columns - 1),
+    y: count === 1 ? 0 : Math.floor(i / columns) / (count - 1),
+  }));
+}
+const STACKED = [{ x: 0.5, y: 0 }, { x: 0.5, y: 1 }];
+
+/** The map for each number of movies. It has room for every guess from the start. */
+const MAPS: Record<Shape, Record<number, BoardMap>> = {
+  tall: {
+    2: { width: 360, height: 900, label: 92, spots: STACKED },
+    4: { width: 460, height: 960, label: 92, spots: rows(2, 2) },
+    6: { width: 520, height: 1060, label: 92, spots: rows(2, 3) },
+  },
+  medium: {
+    2: { width: 720, height: 640, label: 124, spots: rows(2, 1) },
+    4: { width: 780, height: 820, label: 124, spots: rows(2, 2) },
+    6: { width: 860, height: 960, label: 124, spots: rows(2, 3) },
+  },
+  wide: {
+    2: { width: 1100, height: 580, label: 124, spots: rows(2, 1) },
+    4: { width: 1160, height: 680, label: 124, spots: rows(2, 2) },
+    6: { width: 1240, height: 760, label: 124, spots: rows(3, 2) },
+  },
+};
+export const boardMap = (shape: Shape, movies: number): BoardMap => MAPS[shape][movies];
 
 /** Distance from `p` to the segment `a`-`b`. */
 function toSegment(p: Point, a: Point, b: Point): number {
@@ -47,10 +80,10 @@ export function placeLabel(
   b: Point,
   circles: Iterable<Point>,
   taken: readonly Point[],
-  width: number,
+  label: number,
 ): Point {
   const boxes = [...circles];
-  const half = labelWidth(width) / 2;
+  const half = label / 2;
   let best = a;
   let bestCost = Infinity;
   for (const t of [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8]) {
@@ -86,36 +119,30 @@ const short = (distance: number, wanted: number) =>
   Math.max(0, 1 - distance / wanted);
 
 /**
- * Places start and target at opposite ends, then each guess in turn at the
+ * Places the puzzle's movies around the edge, then each guess in turn at the
  * clearest free spot. Earlier circles never move, and lines keep away from
  * circles they don't belong to, so a loose guess never looks connected. Each
  * step uses only what was on the board at the time, which keeps it that way.
  */
 export function layoutBoard(
-  ids: readonly string[],
+  movies: readonly string[],
+  guesses: readonly string[],
   links: readonly BoardLink[],
-  width: number,
+  { width, height, label, spots }: BoardMap,
 ): Map<string, Point> {
-  const [start, target, ...guesses] = ids;
-  const firstHeight = boardHeight(width, 0);
-  const label = labelWidth(width);
   const side = label / 2 + 6;
-  const narrow = isNarrow(width);
   const placed = new Map<string, Point>(
-    narrow
-      ? [
-          [start, { x: width / 2, y: TOP }],
-          [target, { x: width / 2, y: firstHeight - BOTTOM }],
-        ]
-      : [
-          [start, { x: side, y: firstHeight / 2 - 10 }],
-          [target, { x: width - side, y: firstHeight / 2 - 10 }],
-        ],
+    movies.map((id, i) => [
+      id,
+      {
+        x: side + spots[i].x * (width - side * 2),
+        y: TOP + spots[i].y * (height - TOP - BOTTOM),
+      },
+    ]),
   );
-  const wantedLink = narrow ? 125 : 185;
+  const wantedLink = label < 100 ? 125 : 185;
 
-  for (const [index, id] of guesses.entries()) {
-    const height = boardHeight(width, index + 1);
+  for (const id of guesses) {
     const drawn = links.filter(({ from, to }) =>
       [from, to].every((end) => end === id || placed.has(end)),
     );

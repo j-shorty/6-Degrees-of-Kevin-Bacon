@@ -7,7 +7,7 @@ import { DifficultyTabs, PANEL_ID, tabId } from "./DifficultyTabs";
 import { GameHeader } from "./GameHeader";
 import { PuzzleError, PuzzleSkeleton } from "./LoadStates";
 import { PuzzleBoard } from "./PuzzleBoard";
-import { guessesUsed, roundPoints, useGame } from "./useGame";
+import { guessLimit, guessesUsed, roundPoints, useGame } from "./useGame";
 
 export function Game() {
   const {
@@ -17,7 +17,6 @@ export function Game() {
     takeHint,
     selectDifficulty,
     newSet,
-    showPath,
   } = useGame();
   const { active, load, rounds, pending, focusKey } = state;
   const loading = load === "loading";
@@ -34,11 +33,13 @@ export function Game() {
   }, [focusKey]);
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 pt-6 pb-12 sm:px-6 sm:pt-10">
+    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 pt-5 pb-12 sm:px-6 sm:pt-6">
       <GameHeader
         score={
           round && {
             guesses: guessesUsed(round),
+            limit: guessLimit(round),
+            par: round.puzzle.movies.length,
             points: round.status === "lost" ? 0 : roundPoints(round),
             playing: round.status === "playing",
           }
@@ -72,7 +73,6 @@ export function Game() {
             resultRef={resultRef}
             onGuess={submitGuess}
             onHint={takeHint}
-            onShowPath={showPath}
           />
         ) : loading ? (
           <PuzzleSkeleton />

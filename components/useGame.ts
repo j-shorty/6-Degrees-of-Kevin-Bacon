@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useReducer, useRef } from "react";
-import { boardPath } from "@/lib/board";
+import { isSolved } from "@/lib/board";
 import { pointsFor } from "@/lib/score";
 import {
-  MAX_GUESSES,
+  LEVELS,
   type BoardLink,
   type Difficulty,
   type Entity,
@@ -27,13 +27,12 @@ export interface Notice {
 
 export interface Round {
   puzzle: Puzzle;
-  /** Start, target, then every guess in order, linked or not. */
+  /** The movies to connect, then every guess in order, linked or not. */
   nodes: Entity[];
   links: BoardLink[];
   hint: HintResponse | "loading" | null;
   status: RoundStatus;
   notice: Notice | null;
-  pathShown: boolean;
 }
 
 export type Rounds = Record<Difficulty, Round>;
@@ -62,8 +61,7 @@ type Action =
   | { type: "guessResolved"; id: number; response: GuessResponse }
   | { type: "guessFailed"; id: number }
   | { type: "hintSent" }
-  | { type: "hintSettled"; puzzleId: string; hint: HintResponse | null }
-  | { type: "showPath" };
+  | { type: "hintSettled"; puzzleId: string; hint: HintResponse | null };
 
 const initialState: GameState = {
   loadKey: 0,
@@ -78,19 +76,21 @@ const initialState: GameState = {
 function newRound(puzzle: Puzzle): Round {
   return {
     puzzle,
-    nodes: [puzzle.start, puzzle.target],
+    nodes: puzzle.movies,
     links: [],
     hint: null,
     status: "playing",
     notice: null,
-    pathShown: false,
   };
 }
 
 /** Every guess stays on the board, so the board is also the count. */
 export function guessesUsed(round: Round): number {
-  return round.nodes.length - 2;
+  return round.nodes.length - round.puzzle.movies.length;
 }
+
+/** How many guesses the round allows. */
+export const guessLimit = (round: Round) => LEVELS[round.puzzle.difficulty].guesses;
 
 /** What the round was won for, or would be if the next guess solved it. */
 export function roundPoints(round: Round): number {
@@ -107,8 +107,8 @@ function applyGuess(round: Round, { entity, links }: GuessResponse): Round {
     links: [...round.links, ...links],
     notice: null,
   };
-  if (boardPath(next.links, puzzle.start.id, puzzle.target.id)) return { ...next, status: "won" };
-  if (guessesUsed(next) >= MAX_GUESSES) return { ...next, status: "lost" };
+  if (isSolved(next.links, puzzle.movies.map(({ id }) => id))) return { ...next, status: "won" };
+  if (guessesUsed(next) >= guessLimit(next)) return { ...next, status: "lost" };
   return { ...next, notice: { tone: "info", text: describeGuess(next, entity, links) } };
 }
 
@@ -122,7 +122,7 @@ function describeGuess(round: Round, entity: Entity, links: BoardLink[]): string
     ...(ends.length > 0 ? [`was in ${namesOf(ends)}`] : []),
     ...(actors.length > 0 ? [`has made a movie with ${namesOf(actors)}`] : []),
   ].join(", and ");
-  const left = plural(MAX_GUESSES - guessesUsed(round), "guess", "guesses");
+  const left = plural(guessLimit(round) - guessesUsed(round), "guess", "guesses");
   return `${entity.name} ${found || "doesn't connect to anything yet"}. ${left} left.`;
 }
 
@@ -236,11 +236,6 @@ function reducer(state: GameState, action: Action): GameState {
         rounds: { easy: settle(easy), medium: settle(medium), hard: settle(hard) },
       };
     }
-
-    case "showPath":
-      return updateActive(state, (round) =>
-        round.status === "playing" ? round : { ...round, pathShown: true },
-      );
   }
 }
 
@@ -288,9 +283,8 @@ export function useGame() {
     try {
       const response = await postGuess(
         {
-          startId: round.puzzle.start.id,
-          targetId: round.puzzle.target.id,
-          actorIds: round.nodes.slice(2).map(({ id }) => id),
+          movieIds: round.puzzle.movies.map(({ id }) => id),
+          actorIds: round.nodes.slice(round.puzzle.movies.length).map(({ id }) => id),
           guessedId: entity.id,
         },
         controller.signal,
@@ -304,9 +298,9 @@ export function useGame() {
 
   async function takeHint() {
     if (!round || round.status !== "playing" || round.hint !== null) return;
-    const { id: puzzleId, start, target } = round.puzzle;
+    const { id: puzzleId, movies } = round.puzzle;
     dispatch({ type: "hintSent" });
-    const hint = await fetchHint(start.id, target.id).catch(() => null);
+    const hint = await fetchHint(movies).catch(() => null);
     dispatch({ type: "hintSettled", puzzleId, hint });
   }
 
@@ -323,9 +317,6 @@ export function useGame() {
     newSet() {
       cancelGuess();
       dispatch({ type: "newSet" });
-    },
-    showPath() {
-      dispatch({ type: "showPath" });
     },
   };
 }

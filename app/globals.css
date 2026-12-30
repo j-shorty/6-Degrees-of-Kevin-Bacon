@@ -43,19 +43,6 @@ body {
   }
 }
 
-/* Optimal path reveal. Each item sets --i, its place in the sequence. */
-@keyframes path-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
-.path-reveal {
-  animation: path-reveal 320ms ease-out both;
-  animation-delay: calc(var(--i) * 300ms);
-}
-
 /* Board: circles fade in, then their lines draw out from the older circle. */
 @keyframes board-node {
   from {
@@ -80,8 +67,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .board-node,
-  .board-line,
-  .path-reveal {
+  .board-line {
     animation: none;
   }
 }

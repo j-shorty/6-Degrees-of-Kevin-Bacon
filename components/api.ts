@@ -1,25 +1,37 @@
 import type {
+  Entity,
   GuessRequest,
   GuessResponse,
   HintResponse,
-  PathResponse,
   PuzzleSet,
   SearchResponse,
+  SolutionsResponse,
 } from "@/lib/types";
 
 const TIMEOUT_MS = 30_000;
 
+/**
+ * Times out by hand: AbortSignal.any() is missing before Safari 17.4, where
+ * calling it made every request fail before it was sent.
+ */
 async function request<T>(
   url: string,
   signal?: AbortSignal,
   init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(TIMEOUT_MS)]),
-  });
-  if (!response.ok) throw new Error(`${url} responded ${response.status}`);
-  return (await response.json()) as T;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener("abort", abort);
+  const timer = setTimeout(abort, TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    if (!response.ok) throw new Error(`${url} responded ${response.status}`);
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
 }
 
 export function fetchPuzzles(signal: AbortSignal) {
@@ -39,12 +51,13 @@ export function postGuess(body: GuessRequest, signal: AbortSignal) {
   });
 }
 
-export function fetchHint(from: string, to: string) {
-  const params = new URLSearchParams({ from, to });
-  return request<HintResponse>(`/api/hint?${params}`);
+const moviesQuery = (movies: Entity[]) =>
+  new URLSearchParams({ movies: movies.map(({ id }) => id).join() });
+
+export function fetchHint(movies: Entity[]) {
+  return request<HintResponse>(`/api/hint?${moviesQuery(movies)}`);
 }
 
-export function fetchPath(from: string, to: string, signal: AbortSignal) {
-  const params = new URLSearchParams({ from, to });
-  return request<PathResponse>(`/api/path?${params}`, signal);
+export function fetchSolutions(movies: Entity[], signal: AbortSignal) {
+  return request<SolutionsResponse>(`/api/solutions?${moviesQuery(movies)}`, signal);
 }

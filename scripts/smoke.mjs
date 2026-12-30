@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 const SETS = 100;
-const MAX_GUESSES = 9;
-const DIFFICULTIES = ["easy", "medium", "hard"];
+/** Movies to connect, which is also the fewest actors that can do it, then the guess limit. */
+const RULES = { easy: [2, 9], medium: [4, 11], hard: [6, 13] };
 
 const read = async (name) =>
   JSON.parse(await readFile(new URL(`../data/${name}`, import.meta.url), "utf8"));
@@ -38,29 +38,28 @@ async function guess(body, raw = false) {
   return { status: res.status, body: await res.json() };
 }
 const deal = async () => (await get("/api/puzzles")).body;
-const query = ({ start, target }) => `from=${start.id}&to=${target.id}`;
+const query = ({ movies }) => `movies=${movies.map((m) => m.id).join()}`;
 
 /** The movie the API should name between two actors, worked out separately. */
-function bestShared(a, b, ends) {
-  const movies = all[a].filter((m) => all[b].includes(m) && !ends.includes(m));
+function bestShared(a, b, movieIds) {
+  const movies = all[a].filter((m) => all[b].includes(m) && !movieIds.includes(m));
   return movies.sort((x, y) => entity[y].popularity - entity[x].popularity)[0];
 }
 
-/** Guesses actors in this order, checking every line. Returns whether the ends got joined. */
-async function play(startId, targetId, order) {
-  const ends = [startId, targetId];
+/** Guesses actors in this order, checking every line. Returns whether every movie got joined. */
+async function play(movieIds, order) {
   const actorIds = [];
-  const joined = new Set([startId]);
+  const joined = new Set([movieIds[0]]);
   const lines = [];
   for (const guessedId of order) {
-    const { status, body } = await guess({ startId, targetId, actorIds, guessedId });
+    const { status, body } = await guess({ movieIds, actorIds, guessedId });
     assert.equal(status, 200);
     assert.deepEqual(Object.keys(body).sort(), ["entity", "links"]);
     assert.deepEqual(
       body.links.map(({ from, to, movie }) => [from, to, movie?.id ?? null]),
       [
-        ...ends.filter((end) => all[guessedId].includes(end)).map((end) => [guessedId, end, null]),
-        ...actorIds.filter((a) => bestShared(a, guessedId, ends)).map((a) => [guessedId, a, bestShared(guessedId, a, ends)]),
+        ...movieIds.filter((id) => all[guessedId].includes(id)).map((id) => [guessedId, id, null]),
+        ...actorIds.filter((a) => bestShared(a, guessedId, movieIds)).map((a) => [guessedId, a, bestShared(guessedId, a, movieIds)]),
       ],
     );
     lines.push(...body.links);
@@ -72,7 +71,7 @@ async function play(startId, targetId, order) {
       if (to === id) joined.add(from);
     }
   }
-  return joined.has(targetId);
+  return movieIds.every((id) => joined.has(id));
 }
 
 async function puzzles() {
@@ -85,20 +84,22 @@ async function puzzles() {
   for (const { status, body, headers } of sets) {
     assert.equal(status, 200);
     assert.match(headers.get("cache-control") ?? "", /no-store/);
-    const counts = DIFFICULTIES.map((difficulty) => {
-      const { start, target, ...rest } = body[difficulty];
+    const used = [];
+    for (const [difficulty, [count]] of Object.entries(RULES)) {
+      const { movies, ...rest } = body[difficulty];
+      const ids = movies.map((m) => m.id);
       assert.deepEqual(Object.keys(rest).sort(), ["difficulty", "id"]);
-      assert.ok(fair.ends.includes(start.id) && fair.ends.includes(target.id));
-      assert.ok(!all[start.id].some((id) => all[target.id].includes(id)), "one actor is enough");
-      names.add(start.id).add(target.id);
-      pairs.add([start.id, target.id].sort().join());
-      return fair.mains[start.id].flatMap((a) =>
-        fair.mains[target.id].filter((b) => known[a].some((m) => known[b].includes(m))),
-      ).length;
-    });
-    assert.ok(counts[0] > counts[1] && counts[1] > counts[2] && counts[2] >= 2, `${counts}`);
+      assert.equal(ids.length, count);
+      assert.ok(ids.every((id) => fair.ends.includes(id)));
+      const cast = ids.flatMap((id) => all[id]);
+      assert.equal(new Set(cast).size, cast.length, "one actor is in two of the movies");
+      used.push(...ids);
+      pairs.add([...ids].sort().join());
+    }
+    assert.equal(new Set(used).size, used.length);
+    for (const id of used) names.add(id);
   }
-  return `${SETS} sets, always two actors apart, ${pairs.size} different pairs, ${names.size} different movies`;
+  return `${SETS} sets needing at least 2, 4 and 6 actors, ${pairs.size} different puzzles, ${names.size} different movies`;
 }
 
 async function searches() {
@@ -117,11 +118,11 @@ async function searches() {
 async function badGuesses() {
   const { easy } = await deal();
   const [a, b] = fair.ids.filter((id) => id.startsWith("nm"));
-  const ok = { startId: easy.start.id, targetId: easy.target.id, actorIds: [a], guessedId: b };
+  const ok = { movieIds: easy.movies.map((m) => m.id), actorIds: [a], guessedId: b };
   assert.equal((await guess(ok)).status, 200);
-  const nine = fair.ids.filter((id) => id.startsWith("nm")).slice(2, 2 + MAX_GUESSES);
+  const nine = fair.ids.filter((id) => id.startsWith("nm")).slice(2, 2 + RULES.easy[1]);
   for (const bad of [null, [], {}, { ...ok, guessedId: a }, { ...ok, actorIds: 1 }, { ...ok, actorIds: nine },
-    { ...ok, guessedId: "tt0081505" }, { ...ok, targetId: ok.startId }]) {
+    { ...ok, guessedId: "tt0081505" }, { ...ok, movieIds: [ok.movieIds[0], ok.movieIds[0]] }, { ...ok, movieIds: ok.movieIds.slice(1) }]) {
     assert.equal((await guess(bad)).status, 400, JSON.stringify(bad));
   }
   assert.equal((await guess("{nope", true)).status, 400);
@@ -129,43 +130,55 @@ async function badGuesses() {
   return "malformed, repeated, movie, unknown and tenth guesses are refused";
 }
 
-async function paths() {
+async function solutions() {
   const set = await deal();
-  assert.equal((await get(`/api/path?from=${set.easy.start.id}`)).status, 400);
-  assert.equal((await get(`/api/path?from=${set.easy.start.id}&to=nope`)).status, 404);
+  const [first] = set.easy.movies;
+  assert.equal((await get("/api/solutions")).status, 400);
+  assert.equal((await get(`/api/solutions?movies=${first.id}`)).status, 400);
+  assert.equal((await get(`/api/solutions?movies=${first.id},nope`)).status, 404);
   for (const p of Object.values(set)) {
-    const { body } = await get(`/api/path?${query(p)}`);
-    const ids = body.path.map((e) => e.id);
-    assert.equal(ids.length, 5);
-    assert.ok(ids.every((id) => fair.ids.includes(id)), "optimal path leaves the fair set");
-    assert.ok([ids[1], ids[3]].every((id) => fair.mains[ids[2]].includes(id)), "needs a cameo");
-    assert.deepEqual([ids[0], ids[4]], [p.start.id, p.target.id]);
-    assert.equal(await play(ids[0], ids[4], [ids[1], ids[3]]), true);
-    assert.equal(await play(ids[0], ids[4], [ids[3], ids[1]]), true);
-    assert.equal(await play(ids[0], ids[4], [ids[1]]), false);
+    const { body } = await get(`/api/solutions?${query(p)}`);
+    const movieIds = p.movies.map((m) => m.id);
+    assert.ok(body.total >= body.solutions.length && body.solutions.length >= 2);
+    for (const { actors, links } of body.solutions) {
+      assert.equal(actors.length, movieIds.length);
+      actors.forEach((a, i) => assert.ok(fair.mains[movieIds[i]].includes(a.id)));
+      for (const { from, to, movie } of links) assert.ok(known[from.id].includes(movie.id) && known[to.id].includes(movie.id));
+    }
+    const best = body.solutions[0];
+    for (const { from, to, movie } of best.links) {
+      assert.ok([from, to].every((a) => fair.mains[movie.id].includes(a.id)), "needs a cameo");
+    }
+    const order = best.actors.map((a) => a.id);
+    assert.equal(await play(movieIds, order), true);
+    assert.equal(await play(movieIds, [...order].reverse()), true);
+    assert.equal(await play(movieIds, order.slice(1)), false);
     const hint = (await get(`/api/hint?${query(p)}`)).body;
-    assert.deepEqual(hint, { year: body.path[2].year, genres: fair.genres[ids[2]] });
+    assert.deepEqual(Object.keys(hint).sort(), ["genres", "year"]);
+    assert.ok(best.links.some(({ movie }) => movie.year === hint.year && String(fair.genres[movie.id]) === String(hint.genres)));
   }
-  return "3 optimal paths win in either order, and hints name nothing";
+  return "optimal answers win in either order but not with an actor missing, and hints name nothing";
 }
 
 /** Two actors joined only by a movie outside the fair set, such as an old or animated one. */
 async function wholeSet() {
   const [shining, nicholson, duvall] = ["tt0081505", "nm0000197", "nm0001167"];
   assert.ok(!fair.ids.includes(shining));
-  const { body } = await guess({ startId: "tt0110912", targetId: "tt0111161", actorIds: [nicholson], guessedId: duvall });
+  const { body } = await guess({ movieIds: ["tt0110912", "tt0111161"], actorIds: [nicholson], guessedId: duvall });
   assert.equal(body.links[0]?.movie.name, "The Shining");
   const [hanks, allen] = ["nm0000158", "nm0000741"];
-  const toys = await guess({ startId: "tt0110912", targetId: "tt0111161", actorIds: [hanks], guessedId: allen });
+  const toys = await guess({ movieIds: ["tt0110912", "tt0111161"], actorIds: [hanks], guessedId: allen });
   assert.match(toys.body.links[0]?.movie.name, /^Toy Story/);
   return "The Shining and Toy Story link their actors";
 }
 
 async function fullBoard() {
-  const { hard } = await deal();
-  const actors = fair.ids.filter((id) => id.startsWith("nm")).slice(-MAX_GUESSES);
-  await play(hard.start.id, hard.target.id, actors);
-  return `${MAX_GUESSES} guesses are accepted`;
+  const set = await deal();
+  const people = fair.ids.filter((id) => id.startsWith("nm"));
+  for (const [difficulty, [, limit]] of Object.entries(RULES)) {
+    await play(set[difficulty].movies.map((m) => m.id), people.slice(-limit));
+  }
+  return "9, 11 and 13 guesses are accepted";
 }
 
 const failures = [];
@@ -177,7 +190,7 @@ async function run(check) {
     console.error(`FAIL ${check.name}:`, error);
   }
 }
-await Promise.all([searches, badGuesses, paths, wholeSet, fullBoard].map(run));
+await Promise.all([searches, badGuesses, solutions, wholeSet, fullBoard].map(run));
 // Last and alone: its own checking keeps this process busy.
 await run(puzzles);
 process.exitCode = failures.length > 0 ? 1 : 0;
