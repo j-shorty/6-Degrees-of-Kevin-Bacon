@@ -109,6 +109,8 @@ export const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
 export interface Level {
   /** The fewest actors that connect the two movies, counting every credit in the full set. */
   par: number;
+  /** Size of the starting pool: how many of the most popular movies it picks the two from. */
+  pool: number;
   /** Every guess uses one up, connected or not. */
   guesses: number;
   /** For solving it at par. */
@@ -117,11 +119,15 @@ export interface Level {
   answers: readonly [number, number];
 }
 
-/** Medium and Hard are equally far apart, but Hard has far fewer ways across. */
+/**
+ * Medium is as far apart as Easy, but with only a few well-known ways across.
+ * Hard is further apart. It can't also have few ways across: among famous movies
+ * that leaves little but a handful of old ones, over and over.
+ */
 export const LEVELS: Record<Difficulty, Level> = {
-  easy: { par: 2, guesses: 9, points: 100, answers: [5, Infinity] },
-  medium: { par: 3, guesses: 10, points: 200, answers: [30, Infinity] },
-  hard: { par: 3, guesses: 10, points: 300, answers: [3, 15] },
+  easy: { par: 2, pool: 200, guesses: 9, points: 100, answers: [10, Infinity] },
+  medium: { par: 2, pool: 300, guesses: 9, points: 200, answers: [2, 4] },
+  hard: { par: 3, pool: 400, guesses: 10, points: 300, answers: [10, Infinity] },
 };
 
 /** The most guesses any level allows. */

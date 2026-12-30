@@ -148,7 +148,7 @@ function checkPuzzleSet(all: Credits, set: PuzzleSet) {
     assert.deepEqual(Object.keys(puzzle).sort(), ["difficulty", "id"]);
     assert.equal(puzzle.difficulty, difficulty);
     const { par, answers: [fewest, most] } = LEVELS[difficulty];
-    assert.equal(par, { easy: 2, medium: 3, hard: 3 }[difficulty]);
+    assert.equal(par, { easy: 2, medium: 2, hard: 3 }[difficulty]);
     assert.equal(plainDistance(all, start.id, target.id), par, "the shortest path is guaranteed");
     const expected = plainAnswers(all, start.id, target.id, par);
     const known = [...expected].filter((chain) => chain.split(",").every((id) => knownActors.has(id)));
@@ -197,7 +197,7 @@ test("solutions uses three actors only when two can't do it", () => {
 test("the starting pool only decides the ends: it leaves out animation, which still connects", () => {
   const casts = ["toon: a b", "S: a", "T: b"];
   const graph = createGraph(file(casts, { toon: ["Comedy", "Animation"] }));
-  assert.deepEqual(graph.pool, ["S", "T"]);
+  assert.deepEqual(graph.pool("easy"), ["S", "T"]);
   assert.deepEqual(chainsOf(graph.solutions("S", "T")), ["a toon b"]);
   assert.throws(() => graph.generatePuzzleSet(), /No easy puzzle/);
 });
@@ -437,6 +437,7 @@ test("real data", async (t) => {
   const all = plainCredits(graphFile.entities.map((e) => e.id), graphFile.links);
   const graph = getGraph();
   const random = seededRandom(42);
+  const widest = ranked("movie").filter((id) => !isAnimated(id)).slice(0, 1000);
 
   await t.test("credits join movies and actors, without dead ends", () => {
     for (const [id, linked] of Object.entries(all)) {
@@ -446,19 +447,22 @@ test("real data", async (t) => {
     }
   });
 
-  await t.test("the starting pool is the 1000 most popular movies that aren't animated", (t) => {
-    assert.deepEqual([...graph.pool], ranked("movie").filter((id) => !isAnimated(id)).slice(0, 1000));
-    const old = graph.pool.filter((id) => graph.getEntity(id)!.year! < 1990).length;
+  await t.test("each level starts from the most popular movies that aren't animated, Easy from the fewest", (t) => {
+    const eligible = ranked("movie").filter((id) => !isAnimated(id));
+    for (const [d, size] of [["easy", 200], ["medium", 300], ["hard", 400]] as const) {
+      assert.deepEqual(graph.pool(d), eligible.slice(0, size));
+    }
+    const old = graph.pool("hard").filter((id) => graph.getEntity(id)!.year! < 1990).length;
     const animated = Object.keys(graphFile.genres).filter(isAnimated).length;
     t.diagnostic(`${old} from before 1990; ${animated} animated movies only connect`);
-    assert.ok(old > 50 && animated > 300);
+    assert.ok(old > 30 && animated > 300);
     assert.equal(Object.keys(graphFile.genres).length, ranked("movie").length);
     assert.ok(Object.values(graphFile.genres).every((names) => names.length > 0 && !names.includes("Documentary")));
   });
 
   await t.test("answers for any two starting movies match a plain search", () => {
     for (let i = 0; i < 150; i++) {
-      const [a, b] = [0, 1].map(() => graph.pool[Math.floor(random() * graph.pool.length)]);
+      const [a, b] = [0, 1].map(() => widest[Math.floor(random() * widest.length)]);
       const apart = plainDistance(all, a, b);
       const found = graph.solutions(a, b);
       if (apart !== 2 && apart !== 3) assert.equal(found, null);
@@ -470,13 +474,29 @@ test("real data", async (t) => {
     // The biggest casts take the longest, whichever distance they turn out to be.
     const biggest = ranked("movie").sort((a, b) => all[b].length - all[a].length).slice(0, 12);
     let [slowest, most] = [0, 0];
-    for (const a of biggest) for (const b of [...biggest, ...graph.pool.slice(-12)]) {
+    for (const a of biggest) for (const b of [...biggest, ...widest.slice(-12)]) {
       const started = performance.now();
       most = Math.max(most, graph.solutions(a, b)?.total ?? 0);
       slowest = Math.max(slowest, performance.now() - started);
     }
     t.diagnostic(`slowest ${slowest.toFixed(0)} ms, up to ${most} answers`);
     assert.ok(slowest < 3000);
+  });
+
+  await t.test("no movie comes up in more than about 1 in 25 puzzles of a level", (t) => {
+    for (const difficulty of DIFFICULTIES) {
+      const pairs = graph.pairs(difficulty);
+      const shares = new Map<string, number>();
+      for (const { movies, chance } of pairs) {
+        assert.ok(chance > 0);
+        for (const id of movies) shares.set(id, (shares.get(id) ?? 0) + chance);
+      }
+      const most = Math.max(...shares.values());
+      const total = pairs.reduce((sum, { chance }) => sum + chance, 0);
+      t.diagnostic(`${difficulty}: ${pairs.length} pairs of ${shares.size} movies, the commonest in ${(most * 100).toFixed(1)}%`);
+      assert.ok(Math.abs(total - 1) < 1e-9 && most <= 0.041);
+      assert.ok(pairs.length > 500 && shares.size > 150);
+    }
   });
 
   await t.test("120 puzzle sets", (t) => {
@@ -492,7 +512,8 @@ test("real data", async (t) => {
       slowest = Math.max(slowest, took);
       checkPuzzleSet(all, set);
       for (const { difficulty, start, target } of Object.values(set)) {
-        assert.ok(graph.pool.includes(start.id) && graph.pool.includes(target.id));
+        const pool = graph.pool(difficulty);
+        assert.ok(pool.includes(start.id) && pool.includes(target.id));
         names.add(start.id).add(target.id);
         pairs.add([start.id, target.id].sort().join());
         if (Math.min(start.year!, target.year!) < 1990) old[difficulty]++;

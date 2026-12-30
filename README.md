@@ -10,13 +10,13 @@ A Next.js web game: connect two famous movies through the actors in them.
 - **There are always several optimal answers.** The result says whether yours was one, and lists the others if you're curious.
 - **One hint per puzzle.** It gives the year and genres of a movie that links two actors in an optimal answer, never a name.
 
-| | Shortest path | Well-known answers | Guesses | Points at par | Each extra guess | Hint |
-| --- | --- | --- | --- | --- | --- | --- |
-| Easy | 2 actors | 5 or more | 9 | 100 | -10 | -25 |
-| Medium | 3 actors | 30 or more | 10 | 200 | -20 | -50 |
-| Hard | 3 actors | 3 to 15 | 10 | 300 | -30 | -75 |
+| | Movies picked from | Shortest path | Well-known answers | Guesses | Points at par | Each extra guess | Hint |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Easy | Top 200 | 2 actors | 10 or more | 9 | 100 | -10 | -25 |
+| Medium | Top 300 | 2 actors | 2 to 4 | 9 | 200 | -20 | -50 |
+| Hard | Top 400 | 3 actors | 10 or more | 10 | 300 | -30 | -75 |
 
-A well-known answer uses only the 1,000 most popular actors. There are about 232,000 possible Easy puzzles, 6,000 Medium and 1,450 Hard. Nothing asks for more than 3 actors, because hardly any two popular movies are further apart.
+A well-known answer uses only the 1,000 most popular actors. There are about 8,800 possible Easy puzzles, 7,000 Medium and 600 Hard. Hard picks from more movies because the most famous ones are rarely 3 actors apart. No movie is in more than about 1 in 25 puzzles of a level. Nothing asks for more than 3 actors, because hardly any two popular movies are further apart.
 
 Drag the map to move it. Pinch, hold Ctrl and scroll, or use the buttons to zoom.
 
@@ -27,11 +27,11 @@ A loss scores 0. The total lasts until the page is reloaded. The levels and limi
 | | Decides | Contents |
 | --- | --- | --- |
 | **Full set** | Everything about a puzzle: search, what connects, the shortest path, optimal answers and hints | 12,378 US productions and co-productions of any year, animated ones included, and the 24,792 actors in them, from any country |
-| **Starting pool** | Only which two movies a puzzle gives you | The 1,000 movies in the full set with the most IMDb votes, from any year, except animated ones |
+| **Starting pool** | Only which two movies a puzzle gives you | The movies in the full set with the most IMDb votes, from any year, except animated ones: 200 for Easy, 300 for Medium and 400 for Hard |
 
 So *Toy Story* can link two actors, but no puzzle starts from it. Documentaries are left out of both, because people appear in them as themselves, and so are actors with only one movie in the set.
 
-The full set is `data/graph.json`. The pool is picked from it when the server starts, by the constants at the top of `lib/graph.ts`, so changing its size or what it leaves out needs no new data.
+The full set is `data/graph.json`. The pool is picked from it when the server starts, so changing it needs no new data. Its size for each level is in `LEVELS` in `lib/types.ts`, and what it leaves out is at the top of `lib/graph.ts`.
 
 ## Development
 

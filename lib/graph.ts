@@ -23,23 +23,32 @@ import {
   type SolutionsResponse,
 } from "./types";
 
-/** The starting pool: this many of the movies with the most votes, from any year... */
-const POOL_SIZE = 1000;
-/** ...except these. They still count as connections. */
+/** Genres no puzzle starts or ends with. They still count as connections. */
 const POOL_EXCLUDES = ["Animation"];
 
 /** How many of the most popular actors count as well known, which decides the level. */
 const KNOWN_ACTORS = 1000;
 
-/** Starts tried before giving up, and targets tried for each. */
-const START_ATTEMPTS = 300;
-const TARGET_ATTEMPTS = 25;
+/**
+ * The most often any one movie may come up in a level, as a share of its puzzles.
+ * Few famous movies are three actors apart, so some would otherwise be in 1 in 10.
+ */
+const MAX_SHARE = 0.04;
+/** Rounds of evening out before settling for the best so far. */
+const BALANCE_ROUNDS = 200;
+
+/** Two movies that make a puzzle, in either order. */
+export interface Pair {
+  movies: readonly [string, string];
+  /** How likely it is to be picked. A level's chances add up to 1. */
+  chance: number;
+}
 
 export interface Graph {
   readonly entities: readonly Entity[];
   getEntity(id: string): Entity | undefined;
-  /** Movies that may start or end a puzzle, the most popular first. */
-  readonly pool: readonly string[];
+  /** Movies that may start or end a puzzle of this level, the most popular first. */
+  pool(difficulty: Difficulty): readonly string[];
   /** An actor's movies or a movie's cast. */
   getCredits(id: string): ReadonlySet<string>;
   /** The line from an actor to one of the two ends, or null if they weren't in it. */
@@ -52,6 +61,8 @@ export interface Graph {
   hint(start: string, target: string): HintResponse | null;
   /** Finds actors by name. */
   search(query: string, limit?: number): SearchResult[];
+  /** Every puzzle a level can give. */
+  pairs(difficulty: Difficulty): readonly Pair[];
   /** `random` must return values in [0, 1), like Math.random. */
   generatePuzzleSet(random?: () => number): PuzzleSet;
 }
@@ -106,13 +117,21 @@ function byPopularity(a: Entity, b: Entity): number {
   return b.popularity - a.popularity || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-function shuffled<T>(items: readonly T[], random: () => number): T[] {
-  const result = [...items];
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [result[i], result[j]] = [result[j], result[i]];
+/** Gives each pair a chance, equal except where that would put a movie in more than MAX_SHARE of them. */
+function balance(found: readonly (readonly [string, string])[]): Pair[] {
+  let chances = found.map(() => 1 / found.length);
+  for (let round = 0; round < BALANCE_ROUNDS; round++) {
+    const shares = new Map<string, number>();
+    found.forEach((movies, i) => {
+      for (const id of movies) shares.set(id, (shares.get(id) ?? 0) + chances[i]);
+    });
+    if (Math.max(...shares.values()) <= MAX_SHARE * 1.01) break;
+    const excess = (id: string) => Math.max(1, shares.get(id)! / MAX_SHARE);
+    chances = chances.map((chance, i) => chance / excess(found[i][0]) / excess(found[i][1]));
+    const total = chances.reduce((sum, chance) => sum + chance, 0);
+    chances = chances.map((chance) => chance / total);
   }
-  return result;
+  return found.map((movies, i) => ({ movies, chance: chances[i] }));
 }
 
 type Credits = Map<string, Set<string>>;
@@ -140,11 +159,11 @@ export function createGraph({ entities, links, genres }: GraphFile): Graph {
   const credits = decodeLinks(entities.map(({ id }) => id), links);
   const getCredits = (id: string) => credits.get(id) ?? NOTHING;
 
-  const pool = entities
+  const eligible = entities
     .filter(({ id, type }) => type === "movie" && !genres[id].some((name) => POOL_EXCLUDES.includes(name)))
     .sort(byPopularity)
-    .slice(0, POOL_SIZE)
     .map(({ id }) => id);
+  const pool = (difficulty: Difficulty) => eligible.slice(0, LEVELS[difficulty].pool);
 
   const nameCounts = new Map<string, number>();
   const searchEntries: SearchEntry[] = entities
@@ -158,7 +177,6 @@ export function createGraph({ entities, links, genres }: GraphFile): Graph {
 
   /** 0 for the most popular actor. */
   const rank = new Map(searchEntries.map(({ entity }, index) => [entity.id, index]));
-  const isKnown = (actor: string) => rank.get(actor)! < KNOWN_ACTORS;
 
   function linkToEnd(actor: string, end: string): BoardLink | null {
     return getCredits(actor).has(end) ? { from: actor, to: end, movie: null } : null;
@@ -196,19 +214,13 @@ export function createGraph({ entities, links, genres }: GraphFile): Graph {
     new Set([...actors].flatMap((actor) => [...costarsOf(actor)]));
 
   /**
-   * Every way across by the fewest actors, in order, using only actors that
-   * `allow` accepts. Empty unless the movies are exactly `par` apart, which is
-   * always judged by the full set.
+   * Every way across by the fewest actors, in order. Empty unless the
+   * movies are exactly `par` apart.
    */
-  function chains(
-    start: string,
-    target: string,
-    par: number,
-    allow: (actor: string) => boolean = () => true,
-  ): string[][] {
+  function chains(start: string, target: string, par: number): string[][] {
     const [first, last] = [getCredits(start), getCredits(target)];
     if (start === target || shared(first, last).length > 0) return [];
-    const [from, to] = [[...first].filter(allow), [...last].filter(allow)];
+    const [from, to] = [[...first], [...last]];
     if (par === 2) {
       return from.flatMap((a) => to.filter((b) => costarsOf(a).has(b)).map((b) => [a, b]));
     }
@@ -217,7 +229,6 @@ export function createGraph({ entities, links, genres }: GraphFile): Graph {
     const across = new Map<string, string[]>();
     for (const b of to) {
       for (const middle of costarsOf(b)) {
-        if (!allow(middle)) continue;
         const reached = across.get(middle);
         if (reached) reached.push(b);
         else across.set(middle, [b]);
@@ -280,32 +291,61 @@ export function createGraph({ entities, links, genres }: GraphFile): Graph {
     });
   }
 
+  /**
+   * For each pair of movies a level could use, checks the distance by the full
+   * set and counts the answers that use only well-known actors.
+   */
+  function findPairs(difficulty: Difficulty): Pair[] {
+    const { par, answers: [fewest, most] } = LEVELS[difficulty];
+    const movies = pool(difficulty).map((id) => {
+      const cast = [...getCredits(id)];
+      const known = cast.map((actor) => rank.get(actor)!).filter((r) => r < KNOWN_ACTORS);
+      // How many of the well-known cast each well-known actor has worked with.
+      const ways = new Uint16Array(KNOWN_ACTORS);
+      for (const r of known) {
+        for (const costar of costarsOf(searchEntries[r].entity.id)) {
+          const other = rank.get(costar)!;
+          if (other < KNOWN_ACTORS) ways[other]++;
+        }
+      }
+      return { id, cast, known, ways, near: costarsOfAll(cast) };
+    });
+    const found: [string, string][] = [];
+    movies.forEach((a, i) => {
+      for (const b of movies.slice(i + 1)) {
+        if (b.cast.some((actor) => getCredits(a.id).has(actor))) continue;
+        if (b.cast.some((actor) => a.near.has(actor)) !== (par === 2)) continue;
+        const count = par === 2
+          ? b.known.reduce((sum, r) => sum + a.ways[r], 0)
+          : a.ways.reduce((sum, ways, r) => sum + ways * b.ways[r], 0);
+        if (count >= fewest && count <= most) found.push([a.id, b.id]);
+      }
+    });
+    return balance(found);
+  }
+
+  const pairsByLevel = new Map<Difficulty, readonly Pair[]>();
+  function pairs(difficulty: Difficulty): readonly Pair[] {
+    let found = pairsByLevel.get(difficulty);
+    if (!found) pairsByLevel.set(difficulty, (found = findPairs(difficulty)));
+    return found;
+  }
+
   function generatePuzzleSet(random: () => number = Math.random): PuzzleSet {
     const used = new Set<string>();
     const generate = (difficulty: Difficulty) => {
-      const { par, answers: [fewest, most] } = LEVELS[difficulty];
-      for (const start of shuffled(pool, random).slice(0, START_ATTEMPTS)) {
-        if (used.has(start)) continue;
-        const cast = getCredits(start);
-        const near = costarsOfAll(cast);
-        const targets = pool.filter((id) => {
-          if (id === start || used.has(id)) return false;
-          const others = [...getCredits(id)];
-          return !others.some((a) => cast.has(a)) && others.some((a) => near.has(a)) === (par === 2);
-        });
-        for (const target of shuffled(targets, random).slice(0, TARGET_ATTEMPTS)) {
-          const count = chains(start, target, par, isKnown).length;
-          if (count < fewest || count > most) continue;
-          used.add(start).add(target);
-          return {
-            id: `${difficulty}-${crypto.randomUUID()}`,
-            difficulty,
-            start: entityById.get(start)!,
-            target: entityById.get(target)!,
-          };
-        }
-      }
-      throw new Error(`No ${difficulty} puzzle is left`);
+      const left = pairs(difficulty).filter(({ movies }) => !movies.some((id) => used.has(id)));
+      if (left.length === 0) throw new Error(`No ${difficulty} puzzle is left`);
+      let at = random() * left.reduce((sum, { chance }) => sum + chance, 0);
+      const { movies } = left.find(({ chance }) => (at -= chance) < 0) ?? left[left.length - 1];
+      const [start, target] = random() < 0.5 ? movies : [movies[1], movies[0]];
+      used.add(start).add(target);
+      return {
+        id: `${difficulty}-${crypto.randomUUID()}`,
+        difficulty,
+        start: entityById.get(start)!,
+        target: entityById.get(target)!,
+      };
     };
     return Object.fromEntries(
       DIFFICULTIES.map((difficulty) => [difficulty, generate(difficulty)]),
@@ -322,6 +362,7 @@ export function createGraph({ entities, links, genres }: GraphFile): Graph {
     solutions,
     hint,
     search,
+    pairs,
     generatePuzzleSet,
   };
 }

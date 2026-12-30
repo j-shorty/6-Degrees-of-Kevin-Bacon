@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 const SETS = 100;
 /** The fewest actors that can do it. */
-const PAR = { easy: 2, medium: 3, hard: 3 };
+const PAR = { easy: 2, medium: 2, hard: 3 };
 const MAX_GUESSES = 10;
 
 const read = async (name) =>
@@ -105,7 +105,7 @@ async function puzzles() {
     assert.equal(new Set(used).size, 6);
     for (const id of used) names.add(id);
   }
-  return `${SETS} sets exactly 2, 3 and 3 actors apart, ${pairs.size} different puzzles, ${names.size} different movies`;
+  return `${SETS} sets exactly 2, 2 and 3 actors apart, ${pairs.size} different puzzles, ${names.size} different movies`;
 }
 
 async function searches() {
