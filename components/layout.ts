@@ -21,38 +21,18 @@ export interface BoardMap {
   height: number;
   /** Width of the names under the circles. */
   label: number;
-  /** Where the puzzle's movies go, as shares of the free space. */
-  spots: Point[];
+  start: Point;
+  target: Point;
 }
 
-/** Rows of movies from the top edge to the bottom one, which leaves the middle for guesses. */
-function rows(columns: number, count: number): Point[] {
-  return Array.from({ length: columns * count }, (_, i) => ({
-    x: (i % columns) / (columns - 1),
-    y: count === 1 ? 0 : Math.floor(i / columns) / (count - 1),
-  }));
-}
-const STACKED = [{ x: 0.5, y: 0 }, { x: 0.5, y: 1 }];
-
-/** The map for each number of movies. It has room for every guess from the start. */
-const MAPS: Record<Shape, Record<number, BoardMap>> = {
-  tall: {
-    2: { width: 360, height: 900, label: 92, spots: STACKED },
-    4: { width: 460, height: 960, label: 92, spots: rows(2, 2) },
-    6: { width: 520, height: 1060, label: 92, spots: rows(2, 3) },
-  },
-  medium: {
-    2: { width: 720, height: 640, label: 124, spots: rows(2, 1) },
-    4: { width: 780, height: 820, label: 124, spots: rows(2, 2) },
-    6: { width: 860, height: 960, label: 124, spots: rows(2, 3) },
-  },
-  wide: {
-    2: { width: 1100, height: 580, label: 124, spots: rows(2, 1) },
-    4: { width: 1160, height: 680, label: 124, spots: rows(2, 2) },
-    6: { width: 1240, height: 760, label: 124, spots: rows(3, 2) },
-  },
+const TOP_LEFT = { x: 0, y: 0 };
+/** One size per shape, with room for every guess. Ends are shares of the free space. */
+const MAPS: Record<Shape, BoardMap> = {
+  tall: { width: 400, height: 1000, label: 92, start: { x: 0.5, y: 0 }, target: { x: 0.5, y: 1 } },
+  medium: { width: 720, height: 660, label: 124, start: TOP_LEFT, target: { x: 1, y: 0 } },
+  wide: { width: 1100, height: 600, label: 124, start: TOP_LEFT, target: { x: 1, y: 0 } },
 };
-export const boardMap = (shape: Shape, movies: number): BoardMap => MAPS[shape][movies];
+export const boardMap = (shape: Shape): BoardMap => MAPS[shape];
 
 /** Distance from `p` to the segment `a`-`b`. */
 function toSegment(p: Point, a: Point, b: Point): number {
@@ -119,27 +99,27 @@ const short = (distance: number, wanted: number) =>
   Math.max(0, 1 - distance / wanted);
 
 /**
- * Places the puzzle's movies around the edge, then each guess in turn at the
+ * Places the start and target at the top, or at both ends of a tall map, then each guess in turn at the
  * clearest free spot. Earlier circles never move, and lines keep away from
  * circles they don't belong to, so a loose guess never looks connected. Each
  * step uses only what was on the board at the time, which keeps it that way.
  */
 export function layoutBoard(
-  movies: readonly string[],
-  guesses: readonly string[],
+  ids: readonly string[],
   links: readonly BoardLink[],
-  { width, height, label, spots }: BoardMap,
+  map: BoardMap,
 ): Map<string, Point> {
+  const { width, height, label } = map;
+  const [start, target, ...guesses] = ids;
   const side = label / 2 + 6;
-  const placed = new Map<string, Point>(
-    movies.map((id, i) => [
-      id,
-      {
-        x: side + spots[i].x * (width - side * 2),
-        y: TOP + spots[i].y * (height - TOP - BOTTOM),
-      },
-    ]),
-  );
+  const at = ({ x, y }: Point): Point => ({
+    x: side + x * (width - side * 2),
+    y: TOP + y * (height - TOP - BOTTOM),
+  });
+  const placed = new Map<string, Point>([
+    [start, at(map.start)],
+    [target, at(map.target)],
+  ]);
   const wantedLink = label < 100 ? 125 : 185;
 
   for (const id of guesses) {

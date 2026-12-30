@@ -1,12 +1,12 @@
+import { readEnds } from "@/app/api/_lib/ends";
 import { errorResponse } from "@/app/api/_lib/errors";
-import { readMovies } from "@/app/api/_lib/movies";
 import { getGraph } from "@/lib/graph";
 import type { SolutionsResponse } from "@/lib/types";
 
 export async function GET(request: Request): Promise<Response> {
-  const movies = readMovies(request);
-  if (movies instanceof Response) return movies;
-  const found = getGraph().solutions(movies);
-  if (found === null) return errorResponse(404, "No well-known answer connects these");
+  const ends = readEnds(request);
+  if (ends instanceof Response) return ends;
+  const found = getGraph().solutions(ends.from, ends.to);
+  if (found === null) return errorResponse(404, "These two are not two or three actors apart");
   return Response.json(found satisfies SolutionsResponse);
 }

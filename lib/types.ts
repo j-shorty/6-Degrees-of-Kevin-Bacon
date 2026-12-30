@@ -21,29 +21,15 @@ export interface Entity {
 export type Links = number[];
 
 /**
- * data/graph.json, the complete set: US movies of any year, animated ones
- * included, and everyone who acted in them. Used for search and checking guesses.
+ * data/graph.json, the full set: US movies of any year, animated ones included,
+ * and everyone who acted in them. It decides every connection. The starting
+ * pool, which only decides what a puzzle asks for, is picked from it in lib/graph.ts.
  */
 export interface GraphFile {
   entities: Entity[];
   /** Indexes point into `entities`. */
   links: Links;
-}
-
-/**
- * data/fair.json, the fair set: well-known live-action movies from 1990 on, and
- * well-known actors in them. The only source of puzzles, optimal answers and hints.
- */
-export interface FairFile {
-  /** Best known first within each type. */
-  ids: string[];
-  /** Indexes point into `ids`. */
-  links: Links;
-  /** Movies that a puzzle may ask to connect. */
-  ends: string[];
-  /** For every movie in the set, the actors who have a main part and not a cameo. */
-  mains: Record<string, string[]>;
-  /** IMDb genres of every movie in the set. */
+  /** IMDb genres of every movie, by id. */
   genres: Record<string, string[]>;
 }
 
@@ -52,8 +38,8 @@ export type Difficulty = "easy" | "medium" | "hard";
 export interface Puzzle {
   id: string;
   difficulty: Difficulty;
-  /** The movies to connect. No actor is in two of them. */
-  movies: Entity[];
+  start: Entity;
+  target: Entity;
 }
 
 export type PuzzleSet = Record<Difficulty, Puzzle>;
@@ -68,7 +54,7 @@ export interface SearchResponse {
   results: SearchResult[];
 }
 
-/** A line on the board, from an actor to one of the puzzle's movies or to another actor. */
+/** A line on the board, from an actor to the start, the target or another actor. */
 export interface BoardLink {
   from: string;
   to: string;
@@ -78,7 +64,8 @@ export interface BoardLink {
 
 /** POST /api/guess */
 export interface GuessRequest {
-  movieIds: string[];
+  startId: string;
+  targetId: string;
   /** Actors guessed so far, in order. */
   actorIds: string[];
   guessedId: string;
@@ -90,23 +77,23 @@ export interface GuessResponse {
   links: BoardLink[];
 }
 
-/** One actor from each movie, joined to each other. */
+/** A shortest way from the start to the target. */
 export interface Solution {
-  /** In the same order as the puzzle's movies. */
+  /** In order. The first was in the start, the last in the target. */
   actors: Entity[];
-  /** One fewer than the actors, each naming a movie that two of them share. */
-  links: { from: Entity; to: Entity; movie: Entity }[];
+  /** The best-known movie shared by each actor and the next, so one fewer. */
+  movies: Entity[];
 }
 
-/** GET /api/solutions?movies=a,b */
+/** GET /api/solutions?from=&to= */
 export interface SolutionsResponse {
   /** The best-known first, at most MAX_SOLUTIONS. */
   solutions: Solution[];
-  /** How many there are in the fair set. */
+  /** How many there are in the full set. */
   total: number;
 }
 
-/** GET /api/hint?movies=a,b Describes a movie that links two actors in an optimal answer. */
+/** GET /api/hint?from=&to= Describes a movie that links two actors in an optimal answer. */
 export interface HintResponse {
   year: number;
   genres: string[];
@@ -120,27 +107,24 @@ export interface ApiError {
 export const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
 
 export interface Level {
-  /**
-   * How many movies to connect. This is also par, the fewest actors that can do
-   * it: no actor is in two of the movies, so each needs one of its own.
-   */
-  movies: number;
+  /** The fewest actors that connect the two movies, counting every credit in the full set. */
+  par: number;
   /** Every guess uses one up, connected or not. */
   guesses: number;
   /** For solving it at par. */
   points: number;
-  /** Fewest optimal answers that use only well-known actors. */
-  answers: number;
+  /** Fewest and most optimal answers that use only well-known actors. */
+  answers: readonly [number, number];
 }
 
+/** Medium and Hard are equally far apart, but Hard has far fewer ways across. */
 export const LEVELS: Record<Difficulty, Level> = {
-  easy: { movies: 2, guesses: 9, points: 100, answers: 5 },
-  medium: { movies: 4, guesses: 11, points: 200, answers: 2 },
-  hard: { movies: 6, guesses: 13, points: 300, answers: 2 },
+  easy: { par: 2, guesses: 9, points: 100, answers: [5, Infinity] },
+  medium: { par: 3, guesses: 10, points: 200, answers: [30, Infinity] },
+  hard: { par: 3, guesses: 10, points: 300, answers: [3, 15] },
 };
 
-/** The level that connects this many movies. */
-export const levelFor = (movies: number): Level | undefined =>
-  Object.values(LEVELS).find((level) => level.movies === movies);
+/** The most guesses any level allows. */
+export const MAX_GUESSES = Math.max(...Object.values(LEVELS).map(({ guesses }) => guesses));
 
 export const MAX_SOLUTIONS = 100;

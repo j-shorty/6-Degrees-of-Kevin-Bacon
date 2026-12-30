@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useRef } from "react";
-import { isSolved } from "@/lib/board";
+import { boardPath } from "@/lib/board";
 import { pointsFor } from "@/lib/score";
 import {
   LEVELS,
@@ -27,7 +27,7 @@ export interface Notice {
 
 export interface Round {
   puzzle: Puzzle;
-  /** The movies to connect, then every guess in order, linked or not. */
+  /** Start, target, then every guess in order, linked or not. */
   nodes: Entity[];
   links: BoardLink[];
   hint: HintResponse | "loading" | null;
@@ -76,7 +76,7 @@ const initialState: GameState = {
 function newRound(puzzle: Puzzle): Round {
   return {
     puzzle,
-    nodes: puzzle.movies,
+    nodes: [puzzle.start, puzzle.target],
     links: [],
     hint: null,
     status: "playing",
@@ -86,7 +86,7 @@ function newRound(puzzle: Puzzle): Round {
 
 /** Every guess stays on the board, so the board is also the count. */
 export function guessesUsed(round: Round): number {
-  return round.nodes.length - round.puzzle.movies.length;
+  return round.nodes.length - 2;
 }
 
 /** How many guesses the round allows. */
@@ -107,7 +107,7 @@ function applyGuess(round: Round, { entity, links }: GuessResponse): Round {
     links: [...round.links, ...links],
     notice: null,
   };
-  if (isSolved(next.links, puzzle.movies.map(({ id }) => id))) return { ...next, status: "won" };
+  if (boardPath(next.links, puzzle.start.id, puzzle.target.id)) return { ...next, status: "won" };
   if (guessesUsed(next) >= guessLimit(next)) return { ...next, status: "lost" };
   return { ...next, notice: { tone: "info", text: describeGuess(next, entity, links) } };
 }
@@ -283,8 +283,9 @@ export function useGame() {
     try {
       const response = await postGuess(
         {
-          movieIds: round.puzzle.movies.map(({ id }) => id),
-          actorIds: round.nodes.slice(round.puzzle.movies.length).map(({ id }) => id),
+          startId: round.puzzle.start.id,
+          targetId: round.puzzle.target.id,
+          actorIds: round.nodes.slice(2).map(({ id }) => id),
           guessedId: entity.id,
         },
         controller.signal,
@@ -298,9 +299,9 @@ export function useGame() {
 
   async function takeHint() {
     if (!round || round.status !== "playing" || round.hint !== null) return;
-    const { id: puzzleId, movies } = round.puzzle;
+    const { id: puzzleId } = round.puzzle;
     dispatch({ type: "hintSent" });
-    const hint = await fetchHint(movies).catch(() => null);
+    const hint = await fetchHint(round.puzzle).catch(() => null);
     dispatch({ type: "hintSettled", puzzleId, hint });
   }
 

@@ -4,13 +4,13 @@ import { readFile } from "node:fs/promises";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 const SETS = 100;
-/** Movies to connect, which is also the fewest actors that can do it, then the guess limit. */
-const RULES = { easy: [2, 9], medium: [4, 11], hard: [6, 13] };
+/** The fewest actors that can do it. */
+const PAR = { easy: 2, medium: 3, hard: 3 };
+const MAX_GUESSES = 10;
 
 const read = async (name) =>
   JSON.parse(await readFile(new URL(`../data/${name}`, import.meta.url), "utf8"));
 const graph = await read("graph.json");
-const fair = await read("fair.json");
 
 function decode(ids, links) {
   const credits = Object.fromEntries(ids.map((id) => [id, []]));
@@ -22,7 +22,7 @@ function decode(ids, links) {
 }
 // Deliberately separate from lib/graph.ts so the two can disagree.
 const all = decode(graph.entities.map((e) => e.id), graph.links);
-const known = decode(fair.ids, fair.links);
+const actorIdsByFame = graph.entities.filter((e) => e.type === "person").sort((a, b) => b.popularity - a.popularity).map((e) => e.id);
 const entity = Object.fromEntries(graph.entities.map((e) => [e.id, e]));
 
 async function get(path) {
@@ -38,7 +38,7 @@ async function guess(body, raw = false) {
   return { status: res.status, body: await res.json() };
 }
 const deal = async () => (await get("/api/puzzles")).body;
-const query = ({ movies }) => `movies=${movies.map((m) => m.id).join()}`;
+const query = ({ start, target }) => `from=${start.id}&to=${target.id}`;
 
 /** The movie the API should name between two actors, worked out separately. */
 function bestShared(a, b, movieIds) {
@@ -47,12 +47,13 @@ function bestShared(a, b, movieIds) {
 }
 
 /** Guesses actors in this order, checking every line. Returns whether every movie got joined. */
-async function play(movieIds, order) {
+async function play(startId, targetId, order) {
+  const movieIds = [startId, targetId];
   const actorIds = [];
   const joined = new Set([movieIds[0]]);
   const lines = [];
   for (const guessedId of order) {
-    const { status, body } = await guess({ movieIds, actorIds, guessedId });
+    const { status, body } = await guess({ startId, targetId, actorIds, guessedId });
     assert.equal(status, 200);
     assert.deepEqual(Object.keys(body).sort(), ["entity", "links"]);
     assert.deepEqual(
@@ -74,6 +75,14 @@ async function play(movieIds, order) {
   return movieIds.every((id) => joined.has(id));
 }
 
+function distance(start, target) {
+  const steps = new Map([[start, 0]]);
+  for (const [id, step] of steps) {
+    if (id === target) return step / 2;
+    for (const next of all[id]) if (!steps.has(next)) steps.set(next, step + 1);
+  }
+}
+
 async function puzzles() {
   const sets = [];
   for (let i = 0; i < SETS; i += 10) {
@@ -85,21 +94,18 @@ async function puzzles() {
     assert.equal(status, 200);
     assert.match(headers.get("cache-control") ?? "", /no-store/);
     const used = [];
-    for (const [difficulty, [count]] of Object.entries(RULES)) {
-      const { movies, ...rest } = body[difficulty];
-      const ids = movies.map((m) => m.id);
+    for (const [difficulty, par] of Object.entries(PAR)) {
+      const { start, target, ...rest } = body[difficulty];
       assert.deepEqual(Object.keys(rest).sort(), ["difficulty", "id"]);
-      assert.equal(ids.length, count);
-      assert.ok(ids.every((id) => fair.ends.includes(id)));
-      const cast = ids.flatMap((id) => all[id]);
-      assert.equal(new Set(cast).size, cast.length, "one actor is in two of the movies");
-      used.push(...ids);
-      pairs.add([...ids].sort().join());
+      assert.equal(distance(start.id, target.id), par, difficulty);
+      for (const { id } of [start, target]) assert.ok(!graph.genres[id].includes("Animation"));
+      used.push(start.id, target.id);
+      pairs.add([start.id, target.id].sort().join());
     }
-    assert.equal(new Set(used).size, used.length);
+    assert.equal(new Set(used).size, 6);
     for (const id of used) names.add(id);
   }
-  return `${SETS} sets needing at least 2, 4 and 6 actors, ${pairs.size} different puzzles, ${names.size} different movies`;
+  return `${SETS} sets exactly 2, 3 and 3 actors apart, ${pairs.size} different puzzles, ${names.size} different movies`;
 }
 
 async function searches() {
@@ -117,68 +123,61 @@ async function searches() {
 
 async function badGuesses() {
   const { easy } = await deal();
-  const [a, b] = fair.ids.filter((id) => id.startsWith("nm"));
-  const ok = { movieIds: easy.movies.map((m) => m.id), actorIds: [a], guessedId: b };
+  const [a, b] = actorIdsByFame;
+  const ok = { startId: easy.start.id, targetId: easy.target.id, actorIds: [a], guessedId: b };
   assert.equal((await guess(ok)).status, 200);
-  const nine = fair.ids.filter((id) => id.startsWith("nm")).slice(2, 2 + RULES.easy[1]);
-  for (const bad of [null, [], {}, { ...ok, guessedId: a }, { ...ok, actorIds: 1 }, { ...ok, actorIds: nine },
-    { ...ok, guessedId: "tt0081505" }, { ...ok, movieIds: [ok.movieIds[0], ok.movieIds[0]] }, { ...ok, movieIds: ok.movieIds.slice(1) }]) {
+  const full = actorIdsByFame.slice(2, 2 + MAX_GUESSES);
+  for (const bad of [null, [], {}, { ...ok, guessedId: a }, { ...ok, actorIds: 1 }, { ...ok, actorIds: full },
+    { ...ok, guessedId: "tt0081505" }, { ...ok, targetId: ok.startId }]) {
     assert.equal((await guess(bad)).status, 400, JSON.stringify(bad));
   }
   assert.equal((await guess("{nope", true)).status, 400);
   for (const id of ["nm0", "__proto__"]) assert.equal((await guess({ ...ok, guessedId: id })).status, 404, id);
-  return "malformed, repeated, movie, unknown and tenth guesses are refused";
+  return "malformed, repeated, movie, unknown and eleventh guesses are refused";
 }
 
 async function solutions() {
   const set = await deal();
-  const [first] = set.easy.movies;
-  assert.equal((await get("/api/solutions")).status, 400);
-  assert.equal((await get(`/api/solutions?movies=${first.id}`)).status, 400);
-  assert.equal((await get(`/api/solutions?movies=${first.id},nope`)).status, 404);
-  for (const p of Object.values(set)) {
-    const { body } = await get(`/api/solutions?${query(p)}`);
-    const movieIds = p.movies.map((m) => m.id);
-    assert.ok(body.total >= body.solutions.length && body.solutions.length >= 2);
-    for (const { actors, links } of body.solutions) {
-      assert.equal(actors.length, movieIds.length);
-      actors.forEach((a, i) => assert.ok(fair.mains[movieIds[i]].includes(a.id)));
-      for (const { from, to, movie } of links) assert.ok(known[from.id].includes(movie.id) && known[to.id].includes(movie.id));
+  const { id } = set.easy.start;
+  assert.equal((await get(`/api/solutions?from=${id}`)).status, 400);
+  assert.equal((await get(`/api/solutions?from=${id}&to=${id}`)).status, 400);
+  assert.equal((await get(`/api/solutions?from=${id}&to=nope`)).status, 404);
+  for (const [difficulty, par] of Object.entries(PAR)) {
+    const { start, target } = set[difficulty];
+    const { body } = await get(`/api/solutions?${query(set[difficulty])}`);
+    assert.ok(body.total >= body.solutions.length && body.solutions.length >= 3);
+    for (const { actors, movies } of body.solutions) {
+      assert.equal(actors.length, par);
+      assert.ok(all[start.id].includes(actors[0].id) && all[target.id].includes(actors.at(-1).id));
+      movies.forEach((m, i) => assert.ok(all[m.id].includes(actors[i].id) && all[m.id].includes(actors[i + 1].id)));
     }
     const best = body.solutions[0];
-    for (const { from, to, movie } of best.links) {
-      assert.ok([from, to].every((a) => fair.mains[movie.id].includes(a.id)), "needs a cameo");
-    }
     const order = best.actors.map((a) => a.id);
-    assert.equal(await play(movieIds, order), true);
-    assert.equal(await play(movieIds, [...order].reverse()), true);
-    assert.equal(await play(movieIds, order.slice(1)), false);
-    const hint = (await get(`/api/hint?${query(p)}`)).body;
+    assert.equal(await play(start.id, target.id, order), true);
+    assert.equal(await play(start.id, target.id, [...order].reverse()), true);
+    assert.equal(await play(start.id, target.id, order.slice(1)), false);
+    const hint = (await get(`/api/hint?${query(set[difficulty])}`)).body;
     assert.deepEqual(Object.keys(hint).sort(), ["genres", "year"]);
-    assert.ok(best.links.some(({ movie }) => movie.year === hint.year && String(fair.genres[movie.id]) === String(hint.genres)));
+    assert.ok(best.movies.some((m) => m.year === hint.year && String(graph.genres[m.id]) === String(hint.genres)));
   }
   return "optimal answers win in either order but not with an actor missing, and hints name nothing";
 }
 
-/** Two actors joined only by a movie outside the fair set, such as an old or animated one. */
+/** Old and animated movies connect actors too. */
 async function wholeSet() {
-  const [shining, nicholson, duvall] = ["tt0081505", "nm0000197", "nm0001167"];
-  assert.ok(!fair.ids.includes(shining));
-  const { body } = await guess({ movieIds: ["tt0110912", "tt0111161"], actorIds: [nicholson], guessedId: duvall });
+  const [nicholson, duvall] = ["nm0000197", "nm0001167"];
+  const { body } = await guess({ startId: "tt0110912", targetId: "tt0111161", actorIds: [nicholson], guessedId: duvall });
   assert.equal(body.links[0]?.movie.name, "The Shining");
   const [hanks, allen] = ["nm0000158", "nm0000741"];
-  const toys = await guess({ movieIds: ["tt0110912", "tt0111161"], actorIds: [hanks], guessedId: allen });
+  const toys = await guess({ startId: "tt0110912", targetId: "tt0111161", actorIds: [hanks], guessedId: allen });
   assert.match(toys.body.links[0]?.movie.name, /^Toy Story/);
   return "The Shining and Toy Story link their actors";
 }
 
 async function fullBoard() {
-  const set = await deal();
-  const people = fair.ids.filter((id) => id.startsWith("nm"));
-  for (const [difficulty, [, limit]] of Object.entries(RULES)) {
-    await play(set[difficulty].movies.map((m) => m.id), people.slice(-limit));
-  }
-  return "9, 11 and 13 guesses are accepted";
+  const { hard } = await deal();
+  await play(hard.start.id, hard.target.id, actorIdsByFame.slice(-MAX_GUESSES));
+  return `${MAX_GUESSES} guesses are accepted`;
 }
 
 const failures = [];

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Maximize, Minus, Plus } from "lucide-react";
-import { mainLinks, winningLinks } from "@/lib/board";
+import { boardPath, mainLinks } from "@/lib/board";
 import type { BoardLink, Entity, Puzzle } from "@/lib/types";
 import { entityKind } from "./entityKind";
 import { EntityCircle } from "./EntityCircle";
@@ -11,23 +11,26 @@ import { usePanZoom, ZOOM_STEP } from "./usePanZoom";
 
 interface ConnectionBoardProps {
   puzzle: Puzzle;
-  /** The puzzle's movies, then guesses in order. */
+  /** Start, target, then guesses in order. */
   nodes: Entity[];
   links: BoardLink[];
 }
 
+const isOnRoute = (route: string[], { from, to }: BoardLink) =>
+  route.includes(from) &&
+  route.includes(to) &&
+  Math.abs(route.indexOf(from) - route.indexOf(to)) === 1;
+
 /** Every entity is a circle on a map that can be moved, with a line for each connection. */
 export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) {
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const count = puzzle.movies.length;
-  const map = boardMap(shapeFor(size.width), count);
+  const map = boardMap(shapeFor(size.width));
 
   const { points, main, winning, labels } = useMemo(() => {
-    const ids = nodes.map(({ id }) => id);
-    const movies = ids.slice(0, count);
-    const points = layoutBoard(movies, ids.slice(count), links, map);
+    const points = layoutBoard(nodes.map(({ id }) => id), links, map);
     const main = mainLinks(links);
-    const winning = winningLinks(links, movies);
+    const route = boardPath(links, puzzle.start.id, puzzle.target.id) ?? [];
+    const winning = new Set(links.filter((link) => isOnRoute(route, link)));
     const labels: { link: BoardLink; movie: Entity; spot: Point }[] = [];
     for (const link of links) {
       const { from, to, movie } = link;
@@ -37,7 +40,7 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
       labels.push({ link, movie, spot });
     }
     return { points, main, winning, labels };
-  }, [nodes, links, count, map]);
+  }, [nodes, links, puzzle, map]);
 
   const { element, view, dragging, glide, zoomBy, fit, handlers } = usePanZoom({
     map,
@@ -118,6 +121,7 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
             <ul aria-label="Board">
               {nodes.map((entity, index) => {
                 const { x, y } = points.get(entity.id)!;
+                const end = index === 0 ? "Start" : index === 1 ? "Target" : null;
                 const linkedTo = links
                   .filter(({ from, to }) => from === entity.id || to === entity.id)
                   .map(({ from, to, movie }) => {
@@ -134,7 +138,7 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
                     <div className="board-node flex -translate-x-1/2 -translate-y-7 flex-col items-center text-center">
                       <EntityCircle
                         entity={entity}
-                        highlight={index < count || joined.has(entity.id)}
+                        highlight={end !== null || joined.has(entity.id)}
                       />
                       <span className="mt-1.5 rounded bg-bg/85 px-1 text-xs leading-tight font-medium text-balance wrap-anywhere sm:text-sm sm:leading-tight">
                         {entity.name}
@@ -145,7 +149,7 @@ export function ConnectionBoard({ puzzle, nodes, links }: ConnectionBoardProps) 
                         </span>
                       )}
                       <span className="sr-only">
-                        {index < count ? "Movie to connect" : entityKind(entity).label}.{" "}
+                        {end ?? entityKind(entity).label}.{" "}
                         {linkedTo ? `Linked to ${linkedTo}.` : "Not linked to anything yet."}
                       </span>
                     </div>

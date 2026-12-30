@@ -1,4 +1,4 @@
-"""Check data/graph.json and data/fair.json against their rules and the sources.
+"""Check data/graph.json against its rules and the sources.
 
 Usage: python scripts/verify_graph.py
 
@@ -22,9 +22,6 @@ FIELDS = {
 }
 ID_PREFIX = {"movie": "tt", "person": "nm"}
 MAX_BYTES = 10_000_000
-FAIR_FROM = 1990
-FAIR_MOVIES, FAIR_ACTORS, ENDS = 500, 300, 120
-MIN_END_LANGUAGES = 45
 
 # Real connections that players reported as missing.
 MUST_LINK = [
@@ -170,38 +167,6 @@ def check_cast_included(entities, links, wikidata):
     ]
 
 
-def check_fair(entities, links, fair, fair_links, languages):
-    ids, ends = fair["ids"], fair["ends"]
-    known = {e["id"]: e for e in entities}
-    movies = [i for i in ids if i[:2] == "tt"]
-    credited = {p for p in links if p[0] in ids and p[1] in ids}
-    problems = [] if fair_links == credited else ["not exactly the credits between fair names"]
-    problems += [
-        f"not a fair credit: {movie} {actor}"
-        for movie, cast in fair["mains"].items()
-        for actor in cast
-        if (movie, actor) not in fair_links or cast.count(actor) > 1
-    ]
-    problems += [f"unknown or repeated: {i}" for i in ids if i not in known or ids.count(i) > 1]
-    if (len(movies), len(ids) - len(movies)) != (FAIR_MOVIES, FAIR_ACTORS):
-        problems.append(f"{len(movies)} movies, {len(ids) - len(movies)} actors")
-    if len(ends) != ENDS or len(set(ends)) != ENDS or not set(ends) <= set(movies):
-        problems.append("ends are repeated, too few, or not fair movies")
-    if set(fair["mains"]) != set(movies):
-        problems.append("main parts are not listed for exactly the fair movies")
-    problems += [
-        f"fair movie from {known[i]['year']}: {known[i]['name']}"
-        for i in movies
-        if known[i]["year"] < FAIR_FROM
-    ]
-    problems += [
-        f"end in only {languages.get(i, 0)} languages: {i}"
-        for i in ends
-        if languages.get(i, 0) < MIN_END_LANGUAGES
-    ]
-    return problems
-
-
 def check_raw_titles(entities, raw):
     problems = []
     for e in entities:
@@ -212,23 +177,20 @@ def check_raw_titles(entities, raw):
     return problems
 
 
-def check_genres(entities, fair, raw):
-    """Fair movies are live action with the right genres. Nothing is a documentary."""
+def check_genres(entities, genres, raw):
+    """Every movie has the genres IMDb gives it, and none is a documentary."""
     movies = [e["id"] for e in entities if e["type"] == "movie"]
     problems = [f"documentary: {raw[i][1]}" for i in movies if "Documentary" in raw[i][4]]
-    fair_movies = {i for i in fair["ids"] if i[:2] == "tt"}
-    problems += [f"animated: {raw[i][1]}" for i in fair_movies if "Animation" in raw[i][4]]
-    if fair["genres"] != {i: raw[i][4] for i in fair_movies}:
-        problems.append("fair genres differ from the raw data")
+    if genres != {i: raw[i][4] for i in movies}:
+        problems.append("genres differ from the raw data")
     return problems
 
 
-def check_variety(entities, raw):
-    """The complete set is broader than the fair one."""
+def check_variety(entities, genres):
     movies = [e for e in entities if e["type"] == "movie"]
-    old = sum(e["year"] < FAIR_FROM for e in movies)
-    animated = sum("Animation" in raw[e["id"]][4] for e in movies)
-    print(f"      {len(movies)} movies: {old} before {FAIR_FROM}, {animated} animated")
+    old = sum(e["year"] < 1990 for e in movies)
+    animated = sum("Animation" in genres[e["id"]] for e in movies)
+    print(f"      {len(movies)} movies: {old} before 1990, {animated} animated")
     return [] if old > 1000 and animated > 300 else ["too few old or animated movies"]
 
 
@@ -241,30 +203,23 @@ def report(label, problems):
     return not problems
 
 
-def check_files(graph, fair, wikidata, sizes):
+def check_files(graph, wikidata, size):
     entities = graph["entities"]
     if not report("entities are well formed", check_entities(entities)):
         return False
     ids = [e["id"] for e in entities]
     links, problems = decode(ids, graph["links"])
-    fair_links, fair_problems = decode(fair["ids"], fair["links"])
     # The later checks rely on the links making sense.
-    if not all(
-        [
-            report("complete links join a movie to an actor, once", problems),
-            report("fair links join a movie to an actor, once", fair_problems),
-        ]
-    ):
+    if not report("links join a movie to an actor, once", problems):
         return False
     return all(
         [
-            report("complete set: no dead ends, one network", check_network(ids, links)),
+            report("no dead ends, one network", check_network(ids, links)),
             report("popularity adds up", check_popularity(entities, links)),
             report("reported connections exist", check_reported(entities, links)),
             report("every movie is a US production or co-production", check_wikidata(entities, wikidata)),
             report("every known cast credit is linked", check_cast_included(entities, links, wikidata)),
-            report("fair set: right sizes, from 1990 on, real credits, widely known ends", check_fair(entities, links, fair, fair_links, wikidata["languages"])),
-            report("files are under 10 MB", [f"{s} bytes" for s in sizes if s >= MAX_BYTES]),
+            report("the file is under 10 MB", [f"{size} bytes"] if size >= MAX_BYTES else []),
         ]
     )
 
@@ -279,8 +234,8 @@ def main():
     def load(path):
         return json.loads(path.read_text(encoding="utf-8"))
 
-    paths = [args.data_dir / "graph.json", args.data_dir / "fair.json"]
-    graph, fair = map(load, paths)
+    path = args.data_dir / "graph.json"
+    graph = load(path)
     wanted = {str(e.get("id")).encode() for e in graph["entities"]}
     with multiprocessing.Pool(1) as pool:
         scan = pool.apply_async(
@@ -288,9 +243,8 @@ def main():
         )
         passed = check_files(
             graph,
-            fair,
             load(args.raw_dir / "wikidata.json"),
-            [path.stat().st_size for path in paths],
+            path.stat().st_size,
         )
         if passed:
             raw = scan.get()
@@ -302,12 +256,12 @@ def main():
                         check_raw_titles(graph["entities"], raw),
                     ),
                     report(
-                        "no documentaries, and no fair movie is animated",
-                        check_genres(graph["entities"], fair, raw),
+                        "genres match the raw data, and nothing is a documentary",
+                        check_genres(graph["entities"], graph["genres"], raw),
                     ),
                     report(
                         "old and animated movies can be used",
-                        check_variety(graph["entities"], raw),
+                        check_variety(graph["entities"], graph["genres"]),
                     ),
                 ]
             )

@@ -1,8 +1,8 @@
 import type {
-  Entity,
   GuessRequest,
   GuessResponse,
   HintResponse,
+  Puzzle,
   PuzzleSet,
   SearchResponse,
   SolutionsResponse,
@@ -51,13 +51,13 @@ export function postGuess(body: GuessRequest, signal: AbortSignal) {
   });
 }
 
-const moviesQuery = (movies: Entity[]) =>
-  new URLSearchParams({ movies: movies.map(({ id }) => id).join() });
+const endsOf = ({ start, target }: Puzzle) =>
+  new URLSearchParams({ from: start.id, to: target.id });
 
-export function fetchHint(movies: Entity[]) {
-  return request<HintResponse>(`/api/hint?${moviesQuery(movies)}`);
+export function fetchHint(puzzle: Puzzle) {
+  return request<HintResponse>(`/api/hint?${endsOf(puzzle)}`);
 }
 
-export function fetchSolutions(movies: Entity[], signal: AbortSignal) {
-  return request<SolutionsResponse>(`/api/solutions?${moviesQuery(movies)}`, signal);
+export function fetchSolutions(puzzle: Puzzle, signal: AbortSignal) {
+  return request<SolutionsResponse>(`/api/solutions?${endsOf(puzzle)}`, signal);
 }

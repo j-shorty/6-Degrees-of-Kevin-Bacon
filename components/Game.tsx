@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Shuffle } from "lucide-react";
+import { LEVELS } from "@/lib/types";
 import { Button } from "./Button";
 import { DifficultyTabs, PANEL_ID, tabId } from "./DifficultyTabs";
 import { GameHeader } from "./GameHeader";
@@ -39,7 +40,7 @@ export function Game() {
           round && {
             guesses: guessesUsed(round),
             limit: guessLimit(round),
-            par: round.puzzle.movies.length,
+            par: LEVELS[round.puzzle.difficulty].par,
             points: round.status === "lost" ? 0 : roundPoints(round),
             playing: round.status === "playing",
           }

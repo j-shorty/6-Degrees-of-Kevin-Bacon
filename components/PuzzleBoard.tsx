@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import type { Entity } from "@/lib/types";
+import { LEVELS, type Entity } from "@/lib/types";
 import { ConnectionBoard } from "./ConnectionBoard";
 import { GuessNotice } from "./GuessNotice";
 import { HintButton, HintText } from "./HintPanel";
@@ -25,33 +25,19 @@ export function PuzzleBoard({
   onHint,
 }: PuzzleBoardProps) {
   const { puzzle, nodes, links, status, notice } = round;
-  const { movies } = puzzle;
   const playing = status === "playing";
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        <h2
-          className={`font-display leading-none text-balance wrap-anywhere ${
-            movies.length > 2 ? "text-2xl sm:text-3xl" : "text-4xl sm:text-5xl"
-          }`}
-        >
-          <span className="text-muted">Connect</span>{" "}
-          {movies.map(({ id, name }, index) => (
-            <span key={id}>
-              {index > 0 && (
-                <span className="text-muted">
-                  {index === movies.length - 1 ? (movies.length > 2 ? " and " : " to ") : ", "}
-                </span>
-              )}
-              {name}
-            </span>
-          ))}
+        <h2 className="font-display text-4xl leading-none text-balance wrap-anywhere sm:text-5xl">
+          <span className="text-muted">Connect</span> {puzzle.start.name}{" "}
+          <span className="text-muted">to</span> {puzzle.target.name}
         </h2>
         <p className="text-sm text-muted">
-          Name actors until lines join {movies.length > 2 ? "every movie" : "both movies"}. Two
-          actors link if they made a movie together. No actor is in more than one
-          of these, so you need at least {movies.length}.
+          Name actors until a line runs from one movie to the other. Two actors
+          link if they made a movie together. The shortest path is{" "}
+          {LEVELS[puzzle.difficulty].par} actors.
         </p>
       </div>
 

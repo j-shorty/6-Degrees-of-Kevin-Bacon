@@ -1,12 +1,10 @@
-"""Build the game's two datasets from the raw IMDb files and Wikidata.
+"""Build the game's dataset from the raw IMDb files and Wikidata.
 
-data/graph.json  The complete set: US movies of any year, animated ones included,
-                 and everyone who acted in them. Used to search and check guesses.
-data/fair.json   The fair set: well-known live-action movies from 1990 on and
-                 well-known actors in them. The only source of starts, targets,
-                 optimal paths and hints.
+data/graph.json is the full set: US movies of any year, animated ones included,
+everyone who acted in them, and the movies' genres. The starting pool, the
+movies a puzzle may start from, is picked from it by lib/graph.ts.
 
-See GraphFile and FairFile in lib/types.ts for the formats.
+See GraphFile in lib/types.ts for the format.
 
 Usage: python scripts/build_graph.py [--refresh]
 
@@ -22,13 +20,13 @@ import multiprocessing
 import os
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
 ACTING = {"actor", "actress"}
-DOCUMENTARY, ANIMATION = "Documentary", "Animation"
+DOCUMENTARY = "Documentary"
 
 INPUTS = {
     "ratings": "title.ratings.tsv.gz",
@@ -37,14 +35,6 @@ INPUTS = {
     "names": "name.basics.tsv.gz",
 }
 UNITED_STATES = "Q30"  # Wikidata ID, as used in wikidata.json.
-
-# The fair set, by fame. Starts and targets are the very top of its movies.
-FAIR_FROM = 1990
-FAMOUS_MOVIES = 1000  # Most-voted movies that fame is judged on.
-KNOWN_MOVIES, KNOWN_ACTORS = 500, 300
-END_MOVIES = 120
-BILLING_WEIGHTS = (1, 0.7, 0.4)  # Only the first three billed carry a movie.
-BASE_VOTES = 300_000  # Lets people known mainly for small or older parts in.
 
 CACHE_VERSION = 3  # Bump when the cached rows change shape or filtering.
 
@@ -173,18 +163,16 @@ def load_candidates(raw_dir, candidate_count, refresh):
 
 
 def load_wikidata(raw_dir, movies):
-    """Return (IDs of movies made in the US or co-produced there, casts, languages)."""
+    """Return (IDs of movies made in the US or co-produced there, casts)."""
     path = raw_dir / "wikidata.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     countries = data.get("countries", {})
-    if "languages" not in data or any(
-        movie[0] not in countries for movie in movies
-    ):
+    if any(movie[0] not in countries for movie in movies):
         raise SystemExit(
             "Wikidata is missing: run scripts/fetch_wikidata.py, then this again"
         )
     us_movies = {t for t, ids in countries.items() if UNITED_STATES in ids}
-    return us_movies, data["cast"], data["languages"]
+    return us_movies, data["cast"]
 
 
 def load_extra_names(raw_dir, wanted):
@@ -300,74 +288,10 @@ def build_complete(movies, votes, credits, cast, names):
             )
     entities.sort(key=lambda e: (e["type"], -e["popularity"], id_key(e["id"])))
     ids = [e["id"] for e in entities]
-    return {"entities": entities, "links": encode_links(ids, neighbours)}
-
-
-def rank_by_fame(ranked, votes, credits, languages):
-    """Return (movies, actors), best known first.
-
-    Fame is how many Wikipedia languages cover a name, scaled by how many people
-    have seen their work. An actor only gets credit for movies they lead, so a
-    busy supporting actor doesn't outrank a star.
-    """
-    top = set(ranked[:FAMOUS_MOVIES])
-    billed = defaultdict(list)  # tconst -> distinct actors in billing order
-    # IMDb lists an actor once per character, so count people, not rows.
-    for tconst, _, nconst in sorted(credits):
-        if tconst in top and nconst not in billed[tconst]:
-            billed[tconst].append(nconst)
-    audience = Counter()
-    for tconst, cast in billed.items():
-        for nconst, weight in zip(cast, BILLING_WEIGHTS):
-            audience[nconst] += votes[tconst] * weight
-
-    fame = {t: languages.get(t, 0) * votes[t] ** 0.5 for t in top}
-    fame |= {
-        n: languages.get(n, 0) * (seen + BASE_VOTES) ** 0.5
-        for n, seen in audience.items()
-    }
-    best = sorted(fame, key=lambda i: (-fame[i], id_key(i)))
-    return (
-        [i for i in best if i.startswith("tt")],
-        [i for i in best if i.startswith("nm")],
-    )
-
-
-def build_fair(movies, votes, credits, languages, graph):
-    """Return the FairFile dict.
-
-    `mains` has only the main parts, as IMDb lists them, so that no optimal path
-    needs a cameo.
-    """
-    present = {e["id"] for e in graph["entities"]}
-    eligible = sorted(
-        (
-            t
-            for t, (_, year, genres) in movies.items()
-            if t in present and year >= FAIR_FROM and ANIMATION not in genres
-        ),
-        key=lambda t: (-votes[t], id_key(t)),
-    )
-    best_movies, best_actors = rank_by_fame(eligible, votes, credits, languages)
-    known_movies = best_movies[:KNOWN_MOVIES]
-    known_actors = [n for n in best_actors if n in present][:KNOWN_ACTORS]
-    mains = {t: [] for t in known_movies}
-    for tconst, _, nconst in sorted(credits):
-        if tconst in mains and nconst in known_actors and nconst not in mains[tconst]:
-            mains[tconst].append(nconst)
-    ids = known_movies + known_actors
-    index = {entity_id: i for i, entity_id in enumerate(ids)}
-    links = []
-    flat = [graph["entities"][i]["id"] for i in graph["links"]]
-    for tconst, nconst in zip(flat[::2], flat[1::2]):
-        if tconst in index and nconst in index:
-            links += [index[tconst], index[nconst]]
     return {
-        "ids": ids,
-        "links": links,
-        "ends": known_movies[:END_MOVIES],
-        "mains": mains,
-        "genres": {t: movies[t][2] for t in known_movies},
+        "entities": entities,
+        "links": encode_links(ids, neighbours),
+        "genres": {i: movies[i][2] for i in ids if i in movies},
     }
 
 
@@ -378,22 +302,13 @@ def write_json(path, data):
     print(f"Wrote {path} ({path.stat().st_size / 1e6:.2f} MB)")
 
 
-def print_summary(graph, fair):
+def print_summary(graph):
     entities = graph["entities"]
     movies = [e for e in entities if e["type"] == "movie"]
     print(
-        f"\nComplete: {len(movies)} movies "
-        f"({sum(m['year'] < FAIR_FROM for m in movies)} before {FAIR_FROM}), "
+        f"\nFull set: {len(movies)} movies, "
         f"{len(entities) - len(movies)} actors, {len(graph['links']) // 2} credits"
     )
-    print(
-        f"Fair: {len(fair['genres'])} movies, "
-        f"{len(fair['ids']) - len(fair['genres'])} actors, "
-        f"{len(fair['links']) // 2} credits, {len(fair['ends'])} possible ends"
-    )
-    names = {e["id"]: e["name"] for e in entities}
-    print("Starts and targets:", ", ".join(names[i] for i in fair["ends"]))
-    print("Known actors:", ", ".join(names[i] for i in fair["ids"] if i[:2] == "nm"))
 
 
 def main():
@@ -409,7 +324,7 @@ def main():
 
     started = time.perf_counter()
     rows = load_candidates(args.raw_dir, args.candidates, args.refresh)
-    us_movies, cast, languages = load_wikidata(args.raw_dir, rows["movies"])
+    us_movies, cast = load_wikidata(args.raw_dir, rows["movies"])
     votes, credits, names = rows["votes"], rows["credits"], rows["names"]
     # People appear in documentaries as themselves, which isn't acting.
     movies = {
@@ -421,10 +336,8 @@ def main():
     names |= load_extra_names(args.raw_dir, extra)
 
     graph = build_complete(movies, votes, credits, cast, names)
-    fair = build_fair(movies, votes, credits, languages, graph)
-    print_summary(graph, fair)
+    print_summary(graph)
     write_json(args.out_dir / "graph.json", graph)
-    write_json(args.out_dir / "fair.json", fair)
     print(f"Finished in {time.perf_counter() - started:.1f}s")
 
 

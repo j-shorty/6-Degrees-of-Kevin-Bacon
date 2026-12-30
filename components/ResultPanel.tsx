@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
-import { optimalActors } from "@/lib/board";
+import { boardPath } from "@/lib/board";
+import { LEVELS } from "@/lib/types";
 import { listAll, plural } from "./copy";
 import { OptimalAnswers } from "./OptimalAnswers";
 import { guessesUsed, roundPoints, type Round } from "./useGame";
@@ -11,15 +12,16 @@ interface ResultPanelProps {
 
 /** Whether a won round found an optimal answer, in words. */
 function verdict(round: Round): string {
-  const par = round.puzzle.movies.length;
+  const { puzzle, links, nodes } = round;
+  const { par } = LEVELS[puzzle.difficulty];
   const used = guessesUsed(round);
   if (used === par) return `You found an optimal answer: ${par} actors, the fewest possible.`;
-  const optimal = optimalActors(round.links, round.puzzle.movies.map(({ id }) => id));
-  if (!optimal) {
-    return `Not an optimal answer. It took you ${used} actors, and the fewest possible is ${par}.`;
+  const actors = boardPath(links, puzzle.start.id, puzzle.target.id)!.slice(1, -1);
+  if (actors.length > par) {
+    return `Not an optimal answer. Your path has ${actors.length} actors, and the fewest possible is ${par}.`;
   }
-  const names = optimal.map((id) => round.nodes.find((node) => node.id === id)!.name);
-  return `Your board has an optimal answer in it: ${listAll(names)}. You could have done without ${plural(used - par, "guess", "guesses")}.`;
+  const names = actors.map((id) => nodes.find((node) => node.id === id)!.name);
+  return `Your path is optimal: ${listAll(names)}, the fewest possible. You could have done without ${plural(used - par, "guess", "guesses")}.`;
 }
 
 export function ResultPanel({ round, headingRef }: ResultPanelProps) {
@@ -46,7 +48,7 @@ export function ResultPanel({ round, headingRef }: ResultPanelProps) {
         <p className="max-w-prose text-muted wrap-anywhere">
           {won
             ? `${verdict(round)}${hinted ? " You used the hint." : ""}`
-            : `The movies are still apart. The fewest actors that connect them is ${puzzle.movies.length}.`}
+            : `${puzzle.start.name} and ${puzzle.target.name} are still apart. The shortest path is ${LEVELS[puzzle.difficulty].par} actors.`}
         </p>
       </div>
       <OptimalAnswers puzzle={puzzle} nodes={nodes} />

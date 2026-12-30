@@ -32,7 +32,7 @@ export function OptimalAnswers({ puzzle, nodes }: OptimalAnswersProps) {
     const settle = (found: SolutionsResponse | null) => {
       if (!controller.signal.aborted) setAnswer({ attempt, found });
     };
-    fetchSolutions(puzzle.movies, controller.signal).then(settle, () => settle(null));
+    fetchSolutions(puzzle, controller.signal).then(settle, () => settle(null));
     return () => controller.abort();
   }, [puzzle, attempt]);
 
@@ -62,7 +62,7 @@ export function OptimalAnswers({ puzzle, nodes }: OptimalAnswersProps) {
   if (others.length === 0) {
     return (
       <p className="text-sm text-muted">
-        You found every optimal answer that uses only well-known actors.
+        You found the only optimal answer.
       </p>
     );
   }
@@ -78,16 +78,16 @@ export function OptimalAnswers({ puzzle, nodes }: OptimalAnswersProps) {
       </Button>
       <div id="optimal-answers" hidden={!open} className="w-full">
         <p className="mb-3 max-w-prose text-sm text-muted">
-          All of these are equally short. They use only well-known actors, so
-          there may be more with lesser-known ones.
+          All of these are equally short. The ones with the best-known actors
+          come first.
         </p>
         <ul className="grid gap-3 lg:grid-cols-2">
           {others.slice(0, shown).map((solution) => (
             <li
               key={solution.actors.map(({ id }) => id).join()}
-              className="flex flex-col gap-3 rounded border border-line p-3 text-sm wrap-anywhere"
+              className="rounded border border-line p-3 text-sm wrap-anywhere"
             >
-              <SolutionDetails movies={puzzle.movies} solution={solution} />
+              <Chain puzzle={puzzle} solution={solution} />
             </li>
           ))}
         </ul>
@@ -107,27 +107,21 @@ export function OptimalAnswers({ puzzle, nodes }: OptimalAnswersProps) {
   );
 }
 
-function SolutionDetails({ movies, solution }: { movies: Entity[]; solution: Solution }) {
+/** One answer as sentences, each starting where the last one ended. */
+function Chain({ puzzle, solution: { actors, movies } }: { puzzle: Puzzle; solution: Solution }) {
+  const actor = ({ name }: Entity) => <span className="font-medium text-actor">{name}</span>;
+  const movie = ({ name }: Entity) => <span className="text-movie">{name}</span>;
   return (
-    <>
-      <ul className="flex flex-col gap-1">
-        {solution.actors.map((actor, index) => (
-          <li key={actor.id}>
-            <span className="font-medium text-actor">{actor.name}</span>{" "}
-            <span className="text-muted">was in</span>{" "}
-            <span className="text-movie">{movies[index].name}</span>
-          </li>
-        ))}
-      </ul>
-      <ul className="flex flex-col gap-1 border-t border-line pt-3">
-        {solution.links.map(({ from, to, movie }) => (
-          <li key={`${from.id}-${to.id}`} className="text-muted">
-            <span className="text-ink">{from.name}</span> and{" "}
-            <span className="text-ink">{to.name}</span> made{" "}
-            <span className="text-movie">{movie.name}</span>
-          </li>
-        ))}
-      </ul>
-    </>
+    <ol className="flex flex-col gap-1 text-muted">
+      <li>
+        {movie(puzzle.start)} has {actor(actors[0])}
+      </li>
+      {movies.map((shared, i) => (
+        <li key={actors[i].id}>
+          who made {movie(shared)} with {actor(actors[i + 1])}
+        </li>
+      ))}
+      <li>who was in {movie(puzzle.target)}</li>
+    </ol>
   );
 }

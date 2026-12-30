@@ -1,10 +1,6 @@
 import { errorResponse } from "@/app/api/_lib/errors";
-import { checkMovies } from "@/app/api/_lib/movies";
 import { getGraph } from "@/lib/graph";
-import { levelFor, type GuessResponse } from "@/lib/types";
-
-const isIdList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((id) => typeof id === "string");
+import { MAX_GUESSES, type GuessResponse } from "@/lib/types";
 
 export async function POST(request: Request): Promise<Response> {
   let body: unknown;
@@ -17,32 +13,42 @@ export async function POST(request: Request): Promise<Response> {
     return errorResponse(400, "Body must be a JSON object");
   }
 
-  const { movieIds, actorIds, guessedId } = body as Record<string, unknown>;
-  if (!isIdList(movieIds) || !isIdList(actorIds) || typeof guessedId !== "string") {
-    return errorResponse(400, "movieIds and actorIds must be lists of ids, and guessedId an id");
+  const { startId, targetId, actorIds, guessedId } = body as Record<string, unknown>;
+  if (
+    typeof startId !== "string" ||
+    typeof targetId !== "string" ||
+    typeof guessedId !== "string"
+  ) {
+    return errorResponse(400, "startId, targetId and guessedId must be strings");
   }
-  const problem = checkMovies(movieIds);
-  if (problem) return problem;
-  const { guesses } = levelFor(movieIds.length)!;
-  if (actorIds.length >= guesses || new Set(actorIds).size !== actorIds.length) {
-    return errorResponse(400, `actorIds must be fewer than ${guesses} distinct ids`);
+  if (
+    !Array.isArray(actorIds) ||
+    actorIds.length >= MAX_GUESSES ||
+    !actorIds.every((id): id is string => typeof id === "string") ||
+    new Set(actorIds).size !== actorIds.length
+  ) {
+    return errorResponse(400, `actorIds must be fewer than ${MAX_GUESSES} distinct ids`);
   }
   if (actorIds.includes(guessedId)) {
     return errorResponse(400, "guessedId is already on the board");
   }
 
   const graph = getGraph();
-  const actors = [...actorIds, guessedId].map((id) => graph.getEntity(id));
-  if (actors.includes(undefined)) return errorResponse(404, "Unknown actor");
-  if (actors.some((entity) => entity!.type !== "person")) {
-    return errorResponse(400, "Every guess must be an actor");
+  const ends = [startId, targetId];
+  const actors = [...actorIds, guessedId];
+  if (![...ends, ...actors].every((id) => graph.getEntity(id))) {
+    return errorResponse(404, "Unknown entity");
+  }
+  const isType = (type: string) => (id: string) => graph.getEntity(id)!.type === type;
+  if (startId === targetId || !ends.every(isType("movie")) || !actors.every(isType("person"))) {
+    return errorResponse(400, "The ends must be two movies, and every guess an actor");
   }
 
   return Response.json({
     entity: graph.getEntity(guessedId)!,
     links: [
-      ...movieIds.flatMap((movie) => graph.linkToMovie(guessedId, movie) ?? []),
-      ...actorIds.flatMap((actor) => graph.linkActors(guessedId, actor, movieIds) ?? []),
+      ...ends.flatMap((end) => graph.linkToEnd(guessedId, end) ?? []),
+      ...actorIds.flatMap((actor) => graph.linkActors(guessedId, actor, ends) ?? []),
     ],
   } satisfies GuessResponse);
 }
